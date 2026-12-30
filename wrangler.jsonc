@@ -1,0 +1,2 @@
+// Cloudflare: serve the public/ folder as a website.
+{ "name": "nearshop", "compatibility_date": "2026-12-01", "assets": { "directory": "./public" } }

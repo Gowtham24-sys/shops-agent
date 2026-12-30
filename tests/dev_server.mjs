@@ -1,0 +1,56 @@
+// Local demo only: the real pages and chat rules, with an in-memory database
+// standing in for Supabase. No sign-in, no AI. Run: node tests/dev_server.mjs
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { handle } from "../supabase/functions/chat/logic.ts";
+
+const root = new URL("../public/", import.meta.url).pathname;
+const db = { shops: [], products: [], questions: [] };
+let n = 0, hasKey = false;
+const now = () => new Date().toISOString();
+const id = () => "00000000-0000-4000-8000-" + String(++n).padStart(12, "0");
+
+const store = {
+  shopBySlug: async (s) => db.shops.find((x) => x.slug === s) ?? null,
+  products: async (sid) => db.products.filter((p) => p.shop_id === sid),
+  questionCounts: async (sid, t) => ({ open: db.questions.filter((q) => q.chat_token === t && !q.answer).length, today: db.questions.length }),
+  addQuestion: async (q) => { const row = { id: id(), answer: null, created_at: now(), ...q }; db.questions.push(row); return row.id; },
+  questions: async (sid, t) => db.questions.filter((q) => q.shop_id === sid && q.chat_token === t),
+};
+
+function query({ table, op, values, filters }) {
+  const rows = db[table];
+  const hit = rows.filter((r) => filters.every(([k, v]) => (r[k] ?? null) === v));
+  if (op === "insert") for (const v of [values].flat()) rows.push({ id: id(), created_at: now(), updated_at: now(), ...(table === "shops" ? { slug: "demo", blocked: false } : {}), ...(table === "products" ? { price: null, in_stock: true, aliases: [], size: "" } : {}), ...v });
+  if (op === "update") hit.forEach((r) => Object.assign(r, values, table === "products" ? { updated_at: now() } : {}));
+  if (op === "delete") db[table] = rows.filter((r) => !hit.includes(r));
+  return hit;
+}
+
+const FAKE = `window.supabase={createClient(){const call=(u,b)=>fetch(u,{method:"POST",body:JSON.stringify(b)}).then(r=>r.json());
+const from=(table)=>{const q={table,op:"select",filters:[]};let one=false;const a={select:()=>a,order:()=>a,limit:()=>a,maybeSingle:()=>(one=true,a),
+insert:(v)=>(q.op="insert",q.values=v,a),update:(v)=>(q.op="update",q.values=v,a),delete:()=>(q.op="delete",a),eq:(k,v)=>(q.filters.push([k,v]),a),is:(k,v)=>(q.filters.push([k,v]),a),
+then:(ok,no)=>call("/testdb",q).then(d=>({data:one?d[0]??null:d,error:null})).then(ok,no)};return a};
+return{from,rpc:async()=>({data:await call("/haskey",{}),error:null}),functions:{invoke:async(_,{body})=>(await call("/setkey",body),{error:null})},
+auth:{getSession:async()=>({data:{session:{user:{}}}}),signOut:async()=>{},signInWithOAuth:async()=>({}),signInWithOtp:async()=>({})}}}};`;
+
+const send = (res, type, body) => { res.writeHead(200, { "content-type": type }); res.end(body); };
+export const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, "http://x");
+  let raw = ""; for await (const c of req) raw += c;
+  if (url.pathname === "/config.js") return send(res, "text/javascript", `window.CONFIG={SUPABASE_URL:location.origin,SUPABASE_KEY:"demo"};window.POLL_MS=500;`);
+  if (url.pathname === "/fake-supabase.js") return send(res, "text/javascript", FAKE);
+  if (url.pathname === "/testdb") return send(res, "application/json", JSON.stringify(query(JSON.parse(raw))));
+  if (url.pathname === "/haskey") return send(res, "application/json", JSON.stringify(hasKey));
+  if (url.pathname === "/setkey") { hasKey = !JSON.parse(raw).remove; return send(res, "application/json", "{}"); }
+  if (url.pathname === "/functions/v1/chat") {
+    const out = await handle(JSON.parse(raw), store, async () => null);
+    res.writeHead(out.status, { "content-type": "application/json" }); return res.end(JSON.stringify(out.body));
+  }
+  const file = path.join(root, url.pathname === "/" ? "index.html" : path.normalize(url.pathname));
+  if (!file.startsWith(root) || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+  let body = fs.readFileSync(file);
+  if (file.endsWith("index.html")) body = String(body).replace(/https:\/\/cdn\.jsdelivr\.net[^"]+/, "/fake-supabase.js");
+  send(res, { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml" }[path.extname(file)] + "; charset=utf-8", body);
+}).listen(8787, "127.0.0.1", () => console.log("demo on http://127.0.0.1:8787"));
