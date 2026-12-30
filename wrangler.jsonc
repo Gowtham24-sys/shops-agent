@@ -1,2 +1,2 @@
-// Cloudflare: serve the public/ folder as a website.
-{ "name": "nearshop", "compatibility_date": "2026-12-01", "assets": { "directory": "./public" } }
+// Cloudflare Pages: serve the public/ folder as a website.
+{ "name": "nearby-shop-agent", "compatibility_date": "2026-12-01", "pages_build_output_dir": "./public" }

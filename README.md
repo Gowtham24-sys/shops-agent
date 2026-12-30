@@ -10,7 +10,7 @@ Prices come only from the owner's saved data. Unknown questions go to the owner.
    - `GEMINI_API_KEY`: the default AI key from aistudio.google.com/apikey
    - `KEY_ENCRYPTION_SECRET`: any long random text; do not change it later
 4. **`public/config.js`:** fill the project URL and the *publishable* key (never the secret/service key).
-5. **GitHub + Cloudflare:** push this folder to a repo. Cloudflare → Workers & Pages → Create → import the repo. No build command.
+5. **GitHub + Cloudflare Pages:** connect the repo to a Pages project. No build command, output folder `public`.
 6. **Sign-in:** Supabase → Authentication → URL Configuration: set Site URL to the Cloudflare address.
    For Google sign-in, create an OAuth client in Google Cloud and add it under Authentication → Providers → Google.
    The email link works only for your own team's emails until you set up your own email sender (SMTP).
