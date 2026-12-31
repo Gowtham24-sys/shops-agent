@@ -7,6 +7,23 @@ window.h = (tag, attrs = {}, ...kids) => {
   el.append(...kids.flat().filter((x) => x != null && x !== false && x !== ""));
   return el;
 };
+window.photoUrl = (path) => `${CONFIG.SUPABASE_URL}/storage/v1/object/public/item-photos/${path}`;
+
+// "Install the app" strip on customer pages.
+let offer;
+window.addEventListener?.("beforeinstallprompt", (e) => { e.preventDefault(); offer = e; });
+window.installApp = async () => {
+  if (!offer) return alert("Open your browser menu and choose “Add to Home screen”.");
+  offer.prompt(); offer = null;
+};
+window.installBanner = () => {
+  const today = new Date().toDateString();
+  if (matchMedia("(display-mode: standalone)").matches || remember("noBanner") === today) return null;
+  const strip = h("div", { class: "banner" }, h("span", {}, "Chat with all shops. Get our app."),
+    h("button", { type: "button", onclick: () => installApp() }, "Install"),
+    h("button", { type: "button", class: "alt", "aria-label": "Close", onclick: () => { remember("noBanner", today); strip.remove(); } }, "✕"));
+  return strip;
+};
 window.remember = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } };
 
 // Voice to text (Chrome). Returns false when the phone's browser cannot do it.

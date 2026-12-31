@@ -16,7 +16,7 @@
 
   let busy = false, log;
   const bubble = (m) => h("div", { class: "msg " + (m.me ? "me" : "") }, m.text,
-    (m.photos || []).map((path) => h("img", { class: "photo", alt: "Item photo", src: `${CONFIG.SUPABASE_URL}/storage/v1/object/public/item-photos/${path}` })),
+    (m.photos || []).map((path) => h("img", { class: "photo", alt: "Item photo", src: photoUrl(path) })),
     (m.confirm || []).map((id) => h("button", { class: "alt small", onclick: () => send({ confirm: id }, "Confirm with owner") }, "Confirm with owner")));
   const add = (m) => { state.log.push(m); save(); log.append(bubble(m)); scrollTo(0, document.body.scrollHeight); };
   async function send(body, shown) {
@@ -46,18 +46,13 @@
     } catch { }
   }
   function endChat() {
-    const today = new Date().toDateString();
-    state = { token: uuid(), log: [], waiting: [] }; save(); render();
-    if (remember("appAd") === today) return;
-    remember("appAd", today);
-    const full = h("div", { class: "full" }, h("h1", {}, "Get our app"), h("p", {}, "Open your browser menu and choose “Add to Home screen”."), h("button", { class: "alt", onclick: () => full.remove() }, "Close"));
-    app.append(full);
   }
   function render() {
     const input = h("input", { placeholder: "Ask about price or stock…", maxlength: 500, "aria-label": "Message" });
     log = h("div", { id: "log" }, state.log.map(bubble));
     app.replaceChildren(
-      h("header", {}, h("b", {}, info.name, h("small", {}, "AI assistant")), h("button", { class: "alt", id: "end", onclick: endChat }, "End chat")),
+      installBanner(),
+      h("header", {}, h("a", { class: "back", href: "shops.html", "aria-label": "All shops" }, "‹ All shops"), h("b", {}, info.name, h("small", {}, "AI assistant")), h("button", { class: "alt", id: "end", onclick: endChat }, "End chat")),
       h("main", {}, info.closed && h("div", { class: "card warn" }, info.closed),
         h("p", {}, info.items.map((n) => h("button", { class: "alt small", onclick: () => send({ message: n + " price?" }, n + " price?") }, n))),
         log, h("p", { class: "mute" }, h("a", { href: "privacy.html" }, "Privacy"))),

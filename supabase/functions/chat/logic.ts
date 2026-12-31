@@ -1,9 +1,14 @@
 // The shop agent. The AI writes the reply; this code decides what it is allowed to say.
 export type Shop = { id: string; name: string; blocked: boolean; tone: string; open_time: string | null; close_time: string | null; is_closed: boolean; phone: string | null; delivery: string | null; payment: string | null };
+export type Listed = Shop & { slug: string; lat: number | null; lng: number | null; photo: string | null };
 export type Product = { id: string; name: string; category: string; size: string; price: number | null; in_stock: boolean; offer: string | null; push: boolean; aliases: string[]; updated_at: string; brand?: string | null; mrp?: number | null; photo?: string | null };
 export type Question = { id: string; answer: string | null; created_at: string };
 export interface Store {
   shopBySlug(slug: string): Promise<Shop | null>;
+  /** Shops that finished setup and are not blocked. */
+  listShops(): Promise<Listed[]>;
+  /** In-stock, priced items of those shops. */
+  listItems(shopIds: string[]): Promise<(Product & { shop_id: string })[]>;
   products(shopId: string): Promise<Product[]>;
   questionCounts(shopId: string, token: string): Promise<{ open: number; today: number }>;
   addQuestion(q: { shop_id: string; chat_token: string; question: string; product_id: string | null; topic: string | null }): Promise<string>;
@@ -142,12 +147,43 @@ export function basicReply(shop: Shop, items: Product[], message: string): { tex
 
 const FILLER = new Set("price rate cost how much is are the a an of do you have any there what tell me please pls sir madam i want need stock available in your shop for and can get give".split(" ").map((w) => w.length > 3 ? w.replace(/s$/, "") : w));
 
+/** Search across shops: every word must match. The item's name counts before its category, exact words before near spellings. */
+export function matching<T extends Product>(items: T[], query: string): T[] {
+  const asked = words(query);
+  if (!asked.length) return [];
+  const one = (w: string) => w.replace(/s$/, "");
+  for (const same of [(a: string, h: string) => one(a) === one(h), near]) {
+    for (const withCategory of [false, true]) {
+      const hit = items.filter((p) => {
+        const have = words(`${p.name} ${p.brand ?? ""} ${p.aliases.join(" ")} ${withCategory ? p.category : ""}`);
+        return asked.every((a) => have.some((h) => same(a, h)));
+      });
+      if (hit.length) return hit;
+    }
+  }
+  return [];
+}
+
+/** The public pages: the list of shops, and one item's price in each of them. */
+async function directory(input: any, store: Store, now: number) {
+  const shops = await store.listShops();
+  if (input.action === "shops") {
+    return ok({ shops: shops.map((s) => ({ slug: s.slug, name: s.name, lat: s.lat, lng: s.lng, photo: s.photo, closed: status(s, now).note })) });
+  }
+  const q = String(input.q ?? "").slice(0, 60);
+  if (!words(q).length) return ok({ results: [] });
+  const slugs = new Map(shops.map((s) => [s.id, s.slug]));
+  const found = matching(await store.listItems(shops.map((s) => s.id)), q).filter((p) => p.in_stock && p.price !== null && slugs.has(p.shop_id));
+  return ok({ results: found.slice(0, 300).map((p) => ({ slug: slugs.get(p.shop_id), item: label(p), price: Number(p.price), updated_at: p.updated_at })) });
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const photos = (items: Product[]) => items.flatMap((p) => p.photo ? [p.photo] : []).slice(0, 3);
 const fail = (status: number, error: string) => ({ status, body: { error } });
 const ok = (body: Record<string, unknown>) => ({ status: 200, body });
 
 export async function handle(input: any, store: Store, write: Writer, now = Date.now()) {
+  if (input?.action === "shops" || input?.action === "search") return directory(input, store, now);
   const slug = String(input?.slug ?? "").slice(0, 40);
   const shop = slug ? await store.shopBySlug(slug) : null;
   if (!shop || shop.blocked) return fail(404, "shop not found");

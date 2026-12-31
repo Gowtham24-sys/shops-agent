@@ -68,6 +68,8 @@ select must_be('select count(*) from storage.objects',1,'owner uploads to own fo
 update products set photo = :'a_shop' || '/a.jpg', mrp = 10, brand = 'b';
 select must_fail('update products set photo = ''https://evil.example/x.jpg''','photo must be in own folder');
 update shops set basic_done = true;
+update shops set photo = :'a_shop' || '/shop.jpg';
+select must_fail('update shops set photo = ''https://evil.example/x.jpg''','shop photo must be in own folder');
 set test.uid = '00000000-0000-0000-0000-00000000000b';
 select must_be('select count(*) from storage.objects',0,'B cannot list A photos');
 reset role; set role anon;

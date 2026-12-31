@@ -91,3 +91,16 @@ test("a busy AI does not send the message to the owner", async () => {
   assert.equal(r.type, "info"); assert.equal(r.qs.length, 0); assert.match(r.text, /busy/);
   assert.match((await ask("sugar price", async () => "busy")).text, /₹45/);
 });
+
+test("public list and price search", async () => {
+  const shop = { id: "s1", slug: "a", name: "A", lat: 13, lng: 80, photo: null, blocked: false, is_closed: false, open_time: null, close_time: null, phone: "999" };
+  const item = (name, price, more = {}) => ({ shop_id: "s1", name, size: "1 kg", category: "Sugar and salt", brand: null, aliases: [], price, in_stock: true, updated_at: "2026-12-30T00:00:00Z", ...more });
+  const store = { listShops: async () => [shop], listItems: async () => [item("White Sugar", 45), item("Rock Salt", 30), item("Jaggery", 60, { in_stock: false })] };
+  const list = await handle({ action: "shops" }, store, null);
+  assert.deepEqual(Object.keys(list.body.shops[0]).sort(), ["closed", "lat", "lng", "name", "photo", "slug"]);
+  const find = async (q) => (await handle({ action: "search", q }, store, null)).body.results.map((r) => r.item);
+  assert.deepEqual(await find("sugr"), ["White Sugar 1 kg"]);
+  assert.deepEqual(await find("salt"), ["Rock Salt 1 kg"]);
+  assert.deepEqual(await find("jaggery"), []);
+  assert.deepEqual(await find("1"), []);
+});

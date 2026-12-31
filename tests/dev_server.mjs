@@ -14,6 +14,8 @@ const id = () => "00000000-0000-4000-8000-" + String(++n).padStart(12, "0");
 
 const store = {
   shopBySlug: async (s) => db.shops.find((x) => x.slug === s) ?? null,
+  listShops: async () => db.shops.filter((s) => s.basic_done && !s.blocked),
+  listItems: async (ids) => db.products.filter((p) => ids.includes(p.shop_id) && p.in_stock && p.price !== null),
   products: async (sid) => db.products.filter((p) => p.shop_id === sid),
   questionCounts: async (sid, t) => ({ open: db.questions.filter((q) => q.chat_token === t && !q.answer).length, today: db.questions.length }),
   addQuestion: async (q) => { const row = { id: id(), answer: null, created_at: now(), ...q }; db.questions.push(row); return row.id; },
@@ -24,7 +26,7 @@ function query({ table, op, values, filters }) {
   const rows = db[table];
   const hit = rows.filter((r) => filters.every(([k, v]) => (r[k] ?? null) === v));
   const made = [];
-  if (op === "insert") for (const v of [values].flat()) { const row = ({ id: id(), created_at: now(), updated_at: now(), ...(table === "shops" ? { slug: "demo", blocked: false, tone: "friendly", is_closed: false, basic_done: false, open_time: null, close_time: null, phone: null, delivery: null, payment: null } : {}), ...(table === "products" ? { price: null, in_stock: true, aliases: [], size: "", category: "Other", offer: null, push: false } : {}), ...v }); rows.push(row); made.push(row); }
+  if (op === "insert") for (const v of [values].flat()) { const row = ({ id: id(), created_at: now(), updated_at: now(), ...(table === "shops" ? { slug: "demo", blocked: false, tone: "friendly", is_closed: false, basic_done: false, open_time: null, close_time: null, phone: null, delivery: null, payment: null, photo: null, lat: null, lng: null } : {}), ...(table === "products" ? { price: null, in_stock: true, aliases: [], size: "", category: "Other", offer: null, push: false } : {}), ...v }); rows.push(row); made.push(row); }
   if (op === "update") hit.forEach((r) => Object.assign(r, values, table === "products" ? { updated_at: now() } : {}));
   if (op === "delete") db[table] = rows.filter((r) => !hit.includes(r));
   return op === "insert" ? made : hit;
@@ -57,5 +59,5 @@ export const server = http.createServer(async (req, res) => {
   if (!file.startsWith(root) || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
   let body = fs.readFileSync(file);
   if (/(index|test)\.html$/.test(file)) body = String(body).replace(/https:\/\/cdn\.jsdelivr\.net[^"]+/, "/fake-supabase.js");
-  send(res, { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml" }[path.extname(file)] + "; charset=utf-8", body);
+  send(res, { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png" }[path.extname(file)] + "; charset=utf-8", body);
 }).listen(8787, "127.0.0.1", () => console.log("demo on http://127.0.0.1:8787"));

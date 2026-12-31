@@ -28,7 +28,6 @@
   const mrpOk = (name, mrp, price) => !aboveMrp(mrp, price) || confirm(`${name}: ₹${price} is above MRP ₹${mrp}. Save anyway?`);
 
   // ---------- photos ----------
-  const photoUrl = (path) => `${CONFIG.SUPABASE_URL}/storage/v1/object/public/item-photos/${path}`;
   const photoInput = () => h("input", { type: "file", accept: "image/*", "aria-label": "Photo (optional)" });
   async function upload(file) {
     const image = await createImageBitmap(file).catch(() => null);
@@ -337,7 +336,17 @@
     const name = field({ value: shop.name, placeholder: "Shop's full name", maxlength: 120 });
     const qr = h("div", { class: "qr" });
     if (window.QRCode) new window.QRCode(qr, { text: link, width: 180, height: 180 });
+    const picture = photoInput();
+    picture.setAttribute("aria-label", "Shop photo");
     main.append(
+      card("Shop photo", shop.photo && h("img", { class: "cover", alt: "Your shop", src: photoUrl(shop.photo) }),
+        h("p", { class: "mute" }, "Customers see it in the list of shops. Show the shop front, without people. No photo? A shop picture is shown."),
+        picture, btn("Save photo", async () => {
+          if (!picture.files[0]) return toast("Choose a photo first");
+          const old = shop.photo;
+          await saveShop({ photo: await upload(picture.files[0]) });
+          await dropPhoto(old); await render();
+        }), shop.photo && btn("Remove photo", async () => { const old = shop.photo; await saveShop({ photo: null }); await dropPhoto(old); await render(); }, "alt")),
       card("Your shop link", h("input", { readonly: true, value: link, "aria-label": "Shop link" }), btn("Copy link", async () => { await navigator.clipboard.writeText(link); toast("Copied"); }), qr,
         h("p", { class: "mute" }, "Google Maps: open your Business Profile → Edit profile → Website, and paste this link. Print the QR code and keep it at the counter.")),
       card("Shop name and location", name, btn("Save name", () => name.value.trim().length > 1 && saveShop({ name: name.value.trim() })),

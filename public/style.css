@@ -38,3 +38,15 @@ summary{cursor:pointer;padding:4px 0}label.block{display:block;margin-top:6px}
 .photo{display:block;max-width:160px;border-radius:8px;margin-top:6px}
 .typing{color:var(--mute);font-style:italic}
 .answer{white-space:pre-wrap}
+.banner{display:flex;gap:8px;align-items:center;background:var(--ink);color:#fff;padding:8px 12px}.banner span{flex:1}.banner button{margin:0}
+.back{color:#fff;text-decoration:none;white-space:nowrap}
+.cover{display:block;width:100%;height:140px;object-fit:cover;border-radius:8px;margin-bottom:8px}
+a.shop{display:block;color:inherit;text-decoration:none}
+.open{color:var(--g);font-weight:700}.shut{color:#a1251b;font-weight:700}
+.offer{display:flex;gap:8px;align-items:center;border-top:1px solid var(--line);padding:10px 0;color:inherit;text-decoration:none}.offer span{flex:1}.offer small{display:block}
+.scene{display:block;width:100%;height:140px;background:#dff0fb;border-radius:8px;margin-bottom:8px}
+.scene .sun{animation:pulse 3s ease-in-out infinite;transform-origin:280px 30px}
+.scene .flap{animation:sway 2.4s ease-in-out infinite;transform-origin:160px 45px}
+.scene .walk{animation:walk 9s linear infinite}
+@keyframes pulse{50%{transform:scale(1.15)}}@keyframes sway{50%{transform:skewX(2deg)}}@keyframes walk{from{transform:translateX(-40px)}to{transform:translateX(340px)}}
+@media (prefers-reduced-motion:reduce){.scene *{animation:none!important}}

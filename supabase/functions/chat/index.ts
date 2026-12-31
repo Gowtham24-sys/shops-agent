@@ -6,7 +6,20 @@ import { decrypt } from "./crypto.ts";
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const must = <T>({ data, error }: { data: T; error: unknown }) => { if (error) throw error; return data; };
 
+// ponytail: reads every priced item per search. Fine for some tens of shops; filter in SQL after that.
+const listItems: Store["listItems"] = async (ids) => {
+  const all = [];
+  for (let from = 0; ids.length && from < 20000; from += 1000) {
+    const page = must(await db.from("products").select("id,shop_id,name,category,size,price,in_stock,aliases,updated_at,brand").in("shop_id", ids).eq("in_stock", true).not("price", "is", null).order("id").range(from, from + 999))!;
+    all.push(...page);
+    if (page.length < 1000) break;
+  }
+  return all as Awaited<ReturnType<Store["listItems"]>>;
+};
+
 const store: Store = {
+  listShops: async () => must(await db.from("shops").select("id,slug,name,lat,lng,photo,blocked,tone,open_time,close_time,is_closed,phone,delivery,payment").eq("basic_done", true).eq("blocked", false).order("name").limit(500))!,
+  listItems,
   shopBySlug: async (slug) => must(await db.from("shops").select("id,name,blocked,tone,open_time,close_time,is_closed,phone,delivery,payment").eq("slug", slug).maybeSingle()),
   products: async (id) => must(await db.from("products").select("id,name,category,size,price,in_stock,offer,push,aliases,updated_at,brand,mrp,photo").eq("shop_id", id).order("name"))!,
   questionCounts: async (id, token) => {
