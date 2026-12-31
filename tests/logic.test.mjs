@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { handle, status, safeReply } from "../supabase/functions/chat/logic.ts";
+import { handle, status, safeReply, retrieve } from "../supabase/functions/chat/logic.ts";
 import { encrypt, decrypt } from "../supabase/functions/chat/crypto.ts";
 
 const window = {};
@@ -31,7 +31,8 @@ test("made-up prices and discounts are blocked", async () => {
     const r = await ask("sugar price", draft(bad));
     assert.ok(!r.text.includes(bad), bad); assert.match(r.text, /₹45/);
   }
-  assert.ok(!safeReply("It is ₹1", shop, items, "is it ₹1?", at("11:00")));
+  assert.ok(!safeReply("It is ₹1", shop, items, "is it sugar?"));
+  assert.ok(!safeReply("Sugar is 40 per kg", shop, items, "sugar?"));
 });
 test("angry or casual talk is answered by the AI, not sent to the owner", async () => {
   const r = await ask("you bloody AI taking jobs", draft("I understand the worry. I only help the owner reply faster. Need anything for the kitchen?"));
@@ -71,4 +72,17 @@ test("owner key encryption round trip", async () => {
   const c = await encrypt("example-not-real", "s3cret");
   assert.equal(await decrypt(c, "s3cret"), "example-not-real");
   await assert.rejects(decrypt(c, "wrong"));
+});
+test("the AI may total a bill; wrong sums are replaced by a correct one", async () => {
+  const bill = [{ item: 3, qty: 2 }, { item: 4, qty: 1 }];
+  const good = await ask("2 kg sugar and 1 ltr gold winner total", draft("2 kg sugar ₹90 and oil ₹140, total ₹230. From ₹500 you get ₹270 back.", { bill }));
+  assert.equal(good.type, "answer"); assert.equal(good.qs.length, 0);
+  assert.equal((await ask("i have 500, total?", draft("Total ₹230, change ₹270.", { bill }))).text, "Total ₹230, change ₹270.");
+  const bad = await ask("total?", draft("Total is ₹999", { bill }));
+  assert.equal(bad.qs.length, 0); assert.match(bad.text, /2 × Sugar 1 kg = ₹90[\s\S]*Total: ₹230/);
+});
+test("retrieval tolerates spelling and spacing mistakes", () => {
+  assert.equal(retrieve(items, "suger rate")[0], 3);
+  assert.equal(retrieve(items, "goldwinner")[0], 4);
+  assert.ok(retrieve(items, "basmathi rice").includes(2));
 });

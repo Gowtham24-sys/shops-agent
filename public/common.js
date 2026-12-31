@@ -27,7 +27,7 @@ const unit = { kg: "kg", kgs: "kg", kilo: "kg", kilos: "kg", g: "g", gram: "g", 
 
 /** "sugar 65, rice finished" -> [{op, query, size, price}] */
 window.parseOwner = (text) => text.toLowerCase().replace(/(\d),(?=\d{3}\b)/g, "$1").split(/,|\n|;|\.(?!\d)|\band\b(?! salt| coffee)/).map((s) => s.trim()).filter(Boolean).map((raw) => {
-  let s = raw.replace(/\b(one|two|three|four|five|ten)\b/g, (w) => words[w]).replace(/\bhalf (a )?(kilo|kg)\b/, "500 g").replace(/₹|\brs\.?(?=\s|\d)|\brupees\b/g, " ");
+  let s = raw.replace(/\b(one|two|three|four|five|ten)\b/g, (w) => words[w]).replace(/\bhalf (a )?(kilo|kg)\b/, "500 g").replace(/₹|\brs\.?(?=\s|\d)|\brupees\b/g, " ").replace(/([a-z]{2,})(\d)/g, "$1 $2");
   let size = "";
   s = s.replace(/(\d+(?:\.\d+)?)\s*(kgs?|kilos?|grams?|g|litres?|liters?|l|ml|pieces?|pcs?|packe?t?)\b/, (_, n, u) => { size = `${Number(n)} ${unit[u]}`; return " "; }).replace(/\s+/g, " ").trim();
   let m;

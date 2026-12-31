@@ -34,6 +34,7 @@ with sync_playwright() as p:
     say("bullet rice 90"); o.get_by_role("button", name="Yes, add").click()
     expect(o.get_by_text("Added. Bullet / Jeera Samba Rice 1 kg is ₹90.")).to_be_visible()
     say("toor dal finished"); expect(o.get_by_text("is marked finished")).to_be_visible()
+    o.route("**/owner-ai", lambda r: r.abort())
     say("Gold Winner oil 1 litre 195")
     o.screenshot(path="/tmp/owner_home.png")
     o.get_by_role("button", name="Yes, all same today").click()

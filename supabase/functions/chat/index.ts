@@ -23,7 +23,8 @@ const store: Store = {
 const write = geminiWriter(async (shopId) => {
   const own = must(await db.from("shop_secrets").select("key_cipher").eq("shop_id", shopId).maybeSingle());
   const secret = Deno.env.get("KEY_ENCRYPTION_SECRET");
-  const key = own && secret ? await decrypt(own.key_cipher, secret) : Deno.env.get("GEMINI_API_KEY") ?? null;
+  let key = Deno.env.get("GEMINI_API_KEY") ?? null;
+  if (own && secret) key = await decrypt(own.key_cipher, secret);
   if (!key) return null;
   return must(await db.rpc("bump_ai_usage", { p_shop: shopId, p_limit: own ? 1000 : 200 })) ? key : null;
 }, Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite");

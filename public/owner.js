@@ -68,7 +68,8 @@
     say(`Done. ${label(p)} ${what}.`, [["Undo", async () => { await update(p.id, before); say(`Undone. ${label(p)} is as before.`); }]]);
   }
   async function run(cmd) {
-    const found = findItems(cmd.query, cmd.size, products);
+    const picked = products.filter((p) => cmd.ids?.includes(p.id));
+    const found = picked.length ? picked : findItems(cmd.query, cmd.size, products);
     const exactSize = !cmd.size || found.some((p) => p.size.toLowerCase() === cmd.size.toLowerCase());
     const guarded = async (p) => {
       if (cmd.op === "price" && aboveMrp(p.mrp, cmd.price)) return say(`₹${cmd.price} is above the MRP ₹${p.mrp} of ${label(p)}. Change anyway?`, [["Yes, change", () => apply(cmd, p)], ["No", async () => say("Not changed.")]]);
@@ -76,7 +77,7 @@
       await apply(cmd, p);
     };
     if (cmd.price != null && !(cmd.price >= 0 && cmd.price <= 1000000)) return say("That price does not look right.");
-    if (cmd.price != null && (!found.length || !exactSize || cmd.op === "add" && !found.some((p) => p.name.toLowerCase() === cmd.query))) {
+    if (cmd.price != null && (!found.length || !picked.length && (!exactSize || cmd.op === "add" && !found.some((p) => p.name.toLowerCase() === cmd.query)))) {
       let choices = findItems(cmd.query, cmd.size, LIST).filter((x) => !owned(x) && (!cmd.size || x.size.toLowerCase() === cmd.size.toLowerCase())).slice(0, 12);
       if (!choices.length) {
         const known = found[0];
@@ -99,14 +100,21 @@
   async function command(text) {
     say(text, [], true);
     if (/^\s*undo\s*$/i.test(text)) { const last = [...chatLog].reverse().find((m) => m.actions[0]?.[0] === "Undo"); if (!last) return say("Nothing to undo."); const [, undo] = last.actions[0]; last.actions = []; return undo(); }
-    let cmds = parseOwner(text);
-    const unclear = (c) => c.op === "unknown" || !findItems(c.query, "", products).length && !findItems(c.query, "", LIST).length && c.query.split(" ").length > 3;
-    if (cmds.some(unclear)) {
-      const { data } = await sb.functions.invoke("owner-ai", { body: { text } });
-      const ai = (data?.commands || []).filter((c) => ["price", "out", "in", "offer", "nooffer", "add"].includes(c.op) && typeof c.query === "string" && (!["price", "add"].includes(c.op) || typeof c.price === "number"));
-      if (ai.length) cmds = ai.map((c) => ({ ...c, query: c.query.toLowerCase(), size: String(c.size || "") }));
-    }
-    for (const c of cmds) {
+    const local = parseOwner(text);
+    // Clear, exact words are applied at once. Everything else goes to the AI to understand.
+    const sure = (c) => c.op !== "unknown" && findItems(c.query, c.size, products).length > 0;
+    if (local.length && local.every(sure)) { for (const c of local) await run(c); return; }
+    const history = chatLog.slice(-7, -1).map((m) => ({ me: m.me, text: m.text }));
+    const waitingNote = h("div", { class: "msg typing" }, "Thinking…");
+    chatBox?.append(waitingNote);
+    const { data } = await sb.functions.invoke("owner-ai", { body: { text, history } });
+    waitingNote.remove();
+    const ops = ["price", "out", "in", "offer", "nooffer", "add"];
+    const ai = (data?.commands || []).filter((c) => ops.includes(c.op) && typeof c.query === "string" && (!["price", "add"].includes(c.op) || typeof c.price === "number"))
+      .map((c) => ({ ...c, query: c.query.toLowerCase(), size: String(c.size || "") }));
+    if (data?.reply) say(data.reply);
+    if (ai.length || data?.reply) { for (const c of ai) await run(c); return; }
+    for (const c of local) {
       if (c.op === "unknown") say(`I did not understand "${c.raw || c.query}". Say for example: sugar 65, or rice finished.`);
       else await run(c);
     }

@@ -24,11 +24,14 @@
     busy = true;
     const history = state.log.slice(-6).map((m) => ({ me: !!m.me, text: m.text }));
     add({ me: true, text: shown });
+    const typing = h("div", { class: "msg typing" }, "Typing…");
+    log.append(typing); scrollTo(0, document.body.scrollHeight);
     try {
       const r = await api({ action: "ask", history, ...body });
+      typing.remove();
       if (r.type === "waiting") state.waiting.push(r.question_id);
       add({ text: r.text, confirm: r.product_ids, photos: r.photos });
-    } catch { add({ text: "Could not send. Please try again." }); }
+    } catch { typing.remove(); add({ text: "Could not send. Please try again." }); }
     busy = false;
   }
   async function poll() {
