@@ -365,23 +365,29 @@
     const note = h("p", { class: "mute" });
     const redirect = location.origin + location.pathname;
     app.replaceChildren(header("NearShop", "For shop owners"), h("main", {}, card("Sign in to manage your shop",
-      btn("Sign in with Google", async () => must(await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: redirect } })), "wide"),
-      email, btn("Email me a sign-in link", async () => { must(await sb.auth.signInWithOtp({ email: email.value.trim(), options: { emailRedirectTo: redirect } })); note.textContent = "Check your email for the link."; }, "alt wide"), note),
+      email, btn("Email me a sign-in link", async () => {
+        if (!/^\S+@\S+\.\S+$/.test(email.value.trim())) return alert("Enter your email address.");
+        must(await sb.auth.signInWithOtp({ email: email.value.trim(), options: { emailRedirectTo: redirect } }));
+        note.textContent = "Check your email and tap the link. Look in Spam too.";
+      }, "wide"), note),
       h("p", { class: "mute" }, h("a", { href: "privacy.html" }, "Privacy and terms"))));
   }
   function newShop() {
     let pos;
     const name = field({ placeholder: "Shop's full name", maxlength: 120 });
+    const phone = field({ type: "tel", placeholder: "Shop phone number (customers will see it)", maxlength: 15, autocomplete: "tel" });
     const where = h("p", { class: "mute" });
     const agree = h("input", { type: "checkbox", id: "agree" });
-    app.replaceChildren(header("NearShop", "For shop owners"), h("main", {}, card("Create my shop", name,
+    app.replaceChildren(header("NearShop", "For shop owners"), h("main", {}, card("Create my shop", name, phone,
       btn("Use my location", () => new Promise((done) => navigator.geolocation.getCurrentPosition(
         (p) => { pos = p.coords; where.replaceChildren(h("a", { target: "_blank", rel: "noopener", href: `https://www.google.com/maps?q=${pos.latitude},${pos.longitude}` }, "Location taken. Check it on the map")); done(); },
         () => { where.textContent = "Could not get location. Allow location and try again, standing in the shop."; done(); }, { enableHighAccuracy: true, timeout: 15000 })), "alt"),
       where, h("label", {}, agree, "I agree that my prices can be shown and compared with other shops."),
       btn("Create my shop", async () => {
-        if (name.value.trim().length < 2 || !pos || !agree.checked) return alert("Enter the shop name, use your location and tick the box.");
-        must(await sb.from("shops").insert({ name: name.value.trim(), lat: pos.latitude, lng: pos.longitude }));
+        const number = phone.value.replace(/[\s-]/g, "");
+        if (name.value.trim().length < 2 || !/^\+?\d{10,13}$/.test(number) || !pos || !agree.checked) return alert("Enter the shop name and phone number, use your location and tick the box.");
+        const made = must(await sb.from("shops").insert({ name: name.value.trim(), lat: pos.latitude, lng: pos.longitude }).select("id").single());
+        must(await sb.from("shops").update({ phone: number }).eq("id", made.id));
         await route();
       }, "wide"))));
   }

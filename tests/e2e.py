@@ -8,6 +8,7 @@ with sync_playwright() as p:
         g = c.new_page(); g.on("pageerror", lambda e: errors.append(str(e))); g.on("dialog", lambda d: d.accept()); return g
     o = new(); o.goto(U)
     o.get_by_placeholder("Shop's full name").fill("Sri Ram Grocery")
+    o.get_by_placeholder("Shop phone number").fill("98765 43210")
     o.get_by_role("button", name="Use my location").click()
     expect(o.get_by_text("Location taken")).to_be_visible()
     o.locator("#agree").check(); o.get_by_role("button", name="Create my shop").click()

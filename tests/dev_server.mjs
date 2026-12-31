@@ -23,14 +23,15 @@ const store = {
 function query({ table, op, values, filters }) {
   const rows = db[table];
   const hit = rows.filter((r) => filters.every(([k, v]) => (r[k] ?? null) === v));
-  if (op === "insert") for (const v of [values].flat()) rows.push({ id: id(), created_at: now(), updated_at: now(), ...(table === "shops" ? { slug: "demo", blocked: false, tone: "friendly", is_closed: false, basic_done: false, open_time: null, close_time: null, phone: null, delivery: null, payment: null } : {}), ...(table === "products" ? { price: null, in_stock: true, aliases: [], size: "", category: "Other", offer: null, push: false } : {}), ...v });
+  const made = [];
+  if (op === "insert") for (const v of [values].flat()) { const row = ({ id: id(), created_at: now(), updated_at: now(), ...(table === "shops" ? { slug: "demo", blocked: false, tone: "friendly", is_closed: false, basic_done: false, open_time: null, close_time: null, phone: null, delivery: null, payment: null } : {}), ...(table === "products" ? { price: null, in_stock: true, aliases: [], size: "", category: "Other", offer: null, push: false } : {}), ...v }); rows.push(row); made.push(row); }
   if (op === "update") hit.forEach((r) => Object.assign(r, values, table === "products" ? { updated_at: now() } : {}));
   if (op === "delete") db[table] = rows.filter((r) => !hit.includes(r));
-  return hit;
+  return op === "insert" ? made : hit;
 }
 
 const FAKE = `window.supabase={createClient(){const call=(u,b)=>fetch(u,{method:"POST",body:JSON.stringify(b)}).then(r=>r.json());
-const from=(table)=>{const q={table,op:"select",filters:[]};let one=false;const a={select:()=>a,order:()=>a,limit:()=>a,maybeSingle:()=>(one=true,a),
+const from=(table)=>{const q={table,op:"select",filters:[]};let one=false;const a={select:()=>a,order:()=>a,limit:()=>a,maybeSingle:()=>(one=true,a),single:()=>(one=true,a),
 insert:(v)=>(q.op="insert",q.values=v,a),update:(v)=>(q.op="update",q.values=v,a),delete:()=>(q.op="delete",a),eq:(k,v)=>(q.filters.push([k,v]),a),is:(k,v)=>(q.filters.push([k,v]),a),
 then:(ok,no)=>call("/testdb",q).then(d=>({data:one?d[0]??null:d,error:null})).then(ok,no)};return a};
 const storage={from:()=>({upload:async(path,blob)=>{await fetch("/upload/"+path,{method:"POST",body:blob});return{error:null}},remove:async()=>({error:null})})};
