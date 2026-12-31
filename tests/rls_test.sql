@@ -47,3 +47,28 @@ select must_fail('select * from shops','anonymous reads nothing: shops');
 select must_fail('select * from products','anonymous reads nothing: products');
 select must_fail('select * from questions','anonymous reads nothing: questions');
 reset role;
+grant execute on function public.must_fail(text,text), public.must_be(text,bigint,text) to authenticated;
+set role authenticated; set test.uid = '00000000-0000-0000-0000-00000000000a';
+update shops set tone='polite', open_time='09:30', close_time='16:50', is_closed=true;
+update products set category='Sugar and salt', offer='x', push=true;
+select confirm_prices();
+select must_be('select count(*) from shops where tone=''polite''',1,'owner saves tone and timing');
+select must_fail('update shops set blocked=false','still cannot unblock');
+set test.uid = '00000000-0000-0000-0000-00000000000b';
+with u as (update shops set tone='friendly' returning 1) select count(*) as n from u \gset
+select must_be('select '||:n,0,'B cannot change A settings');
+reset role; set role anon;
+select must_fail('select public.confirm_prices()','anonymous cannot confirm prices');
+reset role;
+select id as a_shop from shops \gset
+set role authenticated; set test.uid = '00000000-0000-0000-0000-00000000000a';
+select must_fail(format('insert into storage.objects values (%L,%L)','item-photos','someone-else/a.jpg'),'owner cannot upload into another folder');
+insert into storage.objects values ('item-photos', :'a_shop' || '/a.jpg');
+select must_be('select count(*) from storage.objects',1,'owner uploads to own folder');
+update products set photo = :'a_shop' || '/a.jpg', mrp = 10, brand = 'b';
+select must_fail('update products set photo = ''https://evil.example/x.jpg''','photo must be in own folder');
+update shops set basic_done = true;
+set test.uid = '00000000-0000-0000-0000-00000000000b';
+select must_be('select count(*) from storage.objects',0,'B cannot list A photos');
+reset role; set role anon;
+select must_fail('insert into storage.objects values (''item-photos'',''x/y.jpg'')','anonymous cannot upload');

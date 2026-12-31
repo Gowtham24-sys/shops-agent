@@ -1,147 +1,391 @@
 (async () => {
-  const L = {
-    en: { sub: "For shop owners", signin: "Sign in to add your shop", google: "Sign in with Google", email: "Your email", link: "Email me a sign-in link", sent: "Check your email for the link.", name: "Shop's full name", loc: "Use my location", locOk: "Location taken. Check it on the map", locNo: "Could not get location. Allow location and try again, standing in the shop.", consent: "I agree that my prices can be shown and compared with other shops.", create: "Create my shop", items: "Your 10 main items", itemsHelp: "Change names if needed. Leave price empty if unsure.", size: "Size", price: "₹ Price", stock: "In stock", save: "Save", saved: "Saved", add: "Add item", del: "Remove", questions: "Customer questions", noq: "No questions waiting.", reply: "Your reply", send: "Send reply", keep: "Also save this item for the next customers", item: "Item name", quick: "Quick update", quickEx: "sugar 45, oil 89, soap out", preview: "Check", confirm: "Confirm and save", unknown: "Not understood", share: "Your shop link", copy: "Copy link", copied: "Copied", maps: "Google Maps: open your Business Profile → Edit profile → Website, and paste this link.", key: "Your own AI key (optional)", keyWhy: "Add your own key to get your own AI limit.", keySteps: "1 minute: open aistudio.google.com/apikey → Create API key → copy → paste here.", keyAdd: "Add your API key", skip: "Skip for now", have: "Your key is saved.", out: "Sign out", err: "Something went wrong. Please try again.", privacy: "Privacy and terms", blocked: "This shop is paused. Contact us." },
-    ta: { sub: "கடை உரிமையாளர்களுக்கு", signin: "உங்கள் கடையைச் சேர்க்க உள்நுழையவும்", google: "Google மூலம் உள்நுழை", email: "உங்கள் மின்னஞ்சல்", link: "உள்நுழைவு இணைப்பை அனுப்பு", sent: "மின்னஞ்சலில் இணைப்பைப் பாருங்கள்.", name: "கடையின் முழுப் பெயர்", loc: "என் இருப்பிடத்தைப் பயன்படுத்து", locOk: "இருப்பிடம் பெறப்பட்டது. வரைபடத்தில் பாருங்கள்", locNo: "இருப்பிடம் கிடைக்கவில்லை. கடையில் நின்று, அனுமதி கொடுத்து மீண்டும் முயலுங்கள்.", consent: "என் விலைகள் மற்ற கடைகளுடன் ஒப்பிட்டுக் காட்டப்படலாம் என்பதை ஏற்கிறேன்.", create: "என் கடையை உருவாக்கு", items: "உங்கள் 10 முக்கியப் பொருட்கள்", itemsHelp: "தேவையானால் பெயரை மாற்றலாம். விலை தெரியாவிட்டால் காலியாக விடவும்.", size: "அளவு", price: "₹ விலை", stock: "இருப்பு", save: "சேமி", saved: "சேமிக்கப்பட்டது", add: "பொருள் சேர்", del: "நீக்கு", questions: "வாடிக்கையாளர் கேள்விகள்", noq: "கேள்விகள் இல்லை.", reply: "உங்கள் பதில்", send: "பதில் அனுப்பு", keep: "அடுத்த வாடிக்கையாளர்களுக்காக இப்பொருளைச் சேமி", item: "பொருள் பெயர்", quick: "விரைவுப் புதுப்பிப்பு", quickEx: "sugar 45, oil 89, soap out", preview: "சரிபார்", confirm: "உறுதி செய்து சேமி", unknown: "புரியவில்லை", share: "உங்கள் கடை இணைப்பு", copy: "இணைப்பை நகலெடு", copied: "நகலெடுக்கப்பட்டது", maps: "Google Maps: Business Profile → Edit profile → Website பகுதியில் இந்த இணைப்பை ஒட்டவும்.", key: "உங்கள் சொந்த AI key (விருப்பம்)", keyWhy: "சொந்த key சேர்த்தால் உங்களுக்கென தனி AI வரம்பு கிடைக்கும்.", keySteps: "1 நிமிடம்: aistudio.google.com/apikey → Create API key → நகலெடுத்து இங்கே ஒட்டவும்.", keyAdd: "API key சேர்", skip: "இப்போது வேண்டாம்", have: "உங்கள் key சேமிக்கப்பட்டுள்ளது.", out: "வெளியேறு", err: "ஏதோ தவறு. மீண்டும் முயலுங்கள்.", privacy: "தனியுரிமை", blocked: "இந்தக் கடை நிறுத்தப்பட்டுள்ளது. எங்களைத் தொடர்பு கொள்ளவும்." },
-  };
-  let lang = getLang(), t = L[lang], timer;
   const app = document.getElementById("app");
   if (!CONFIG.SUPABASE_URL) { app.textContent = "Setup needed: fill public/config.js (see README)."; return; }
   const sb = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY);
-  const must = ({ data, error }) => { if (error) { alert(t.err + "\n" + error.message); throw error; } return data; };
+  const must = ({ data, error }) => { if (error) { alert("Something went wrong. Please try again.\n" + error.message); throw error; } return data; };
+  let shop, products = [], tab = "home", timer, chatLog = [], toastTimer;
+
   const field = (attrs) => h("input", { "aria-label": attrs.placeholder, ...attrs });
   const card = (title, ...kids) => h("section", { class: "card" }, title && h("h2", {}, title), ...kids);
-  const btn = (text, onclick, cls) => h("button", { type: "button", class: cls, onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { await onclick(b); } finally { b.disabled = false; } } }, text);
-  const page = (shop, ...kids) => {
-    app.replaceChildren(h("header", {}, h("b", {}, shop?.name || "NearShop", h("small", {}, t.sub)),
-      btn(lang === "en" ? "தமிழ்" : "English", () => { lang = lang === "en" ? "ta" : "en"; t = L[lang]; remember("lang", lang); route(); }, "alt"),
-      shop !== null && btn(t.out, async () => { await sb.auth.signOut(); route(); }, "alt")),
-      h("main", {}, ...kids, h("p", { class: "mute" }, h("a", { href: "privacy.html" }, t.privacy))));
+  const btn = (text, onclick, cls, label) => h("button", { type: "button", class: cls, "aria-label": label, onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { await onclick(b); } finally { b.disabled = false; } } }, text);
+  const toast = (text) => { document.querySelector(".toast")?.remove(); clearTimeout(toastTimer); const el = h("div", { class: "toast", role: "status" }, text); document.body.append(el); toastTimer = setTimeout(() => el.remove(), 2000); };
+  const mic = (onText, cls = "mic") => btn("🎤", (b) => { if (!listen(onText, (on) => b.classList.toggle("on", on))) toast("Voice is not supported in this browser. Use Chrome."); }, cls, "Speak");
+  const pills = (values, current, onpick) => h("div", { class: "pills" }, values.map(([v, text]) => h("button", { type: "button", class: "pill" + (v === current ? " sel" : ""), onclick: () => onpick(v) }, text)));
+  const header = (title, sub, ...right) => h("header", {}, h("b", {}, title, h("small", {}, sub)), ...right);
+
+  const load = async () => { products = must(await sb.from("products").select("*").eq("shop_id", shop.id).order("name")); };
+  const update = async (id, change) => { must(await sb.from("products").update(change).eq("id", id)); await load(); };
+  const saveShop = async (change) => { must(await sb.from("shops").update(change).eq("id", shop.id)); Object.assign(shop, change); toast("Saved"); };
+  const addItem = async (item) => { must(await sb.from("products").insert({ shop_id: shop.id, aliases: [], ...item })); await load(); };
+  const label = (p) => `${p.name} ${p.size}`.trim();
+  const LIST = CATALOG.map(([category, name, brand, size, rate, basic]) => ({ category, name, brand, size, rate, basic, loose: /loose/i.test(brand) }));
+  const CATEGORIES = [...new Set([...LIST.map((x) => x.category), "Other"])];
+  // A loose item has no printed MRP, so its typical rate is only a starting price.
+  const fromList = (x, price) => ({ name: x.name, category: x.category, size: x.size, brand: x.brand || null, mrp: x.loose ? null : x.rate, price });
+  const owned = (x) => products.some((p) => p.name.toLowerCase() === x.name.toLowerCase() && p.size.toLowerCase() === x.size.toLowerCase());
+  const categoryOf = (name) => findItems(name, "", LIST)[0]?.category || "Other";
+  const aboveMrp = (mrp, price) => mrp != null && price != null && price > Number(mrp);
+  const mrpOk = (name, mrp, price) => !aboveMrp(mrp, price) || confirm(`${name}: ₹${price} is above MRP ₹${mrp}. Save anyway?`);
+
+  // ---------- photos ----------
+  const photoUrl = (path) => `${CONFIG.SUPABASE_URL}/storage/v1/object/public/item-photos/${path}`;
+  const photoInput = () => h("input", { type: "file", accept: "image/*", "aria-label": "Photo (optional)" });
+  async function upload(file) {
+    const image = await createImageBitmap(file).catch(() => null);
+    if (!image) { alert("That file is not a photo."); throw new Error("not an image"); }
+    const scale = Math.min(1, 600 / Math.max(image.width, image.height));
+    const canvas = h("canvas", { width: Math.round(image.width * scale), height: Math.round(image.height * scale) });
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.75));
+    const path = `${shop.id}/${crypto.randomUUID()}.jpg`;
+    must(await sb.storage.from("item-photos").upload(path, blob, { contentType: "image/jpeg" }));
+    return path;
+  }
+  const dropPhoto = (path) => path && sb.storage.from("item-photos").remove([path]);
+
+  function beep() {
+    try {
+      const audio = new AudioContext(), tone = audio.createOscillator(), volume = audio.createGain();
+      tone.frequency.value = 880; volume.gain.value = 0.15;
+      tone.connect(volume).connect(audio.destination); tone.start(); tone.stop(audio.currentTime + 0.25);
+      tone.onended = () => audio.close();
+    } catch { }
+  }
+
+  // ---------- owner's AI chat ----------
+  let chatBox;
+  const say = (text, actions = [], me = false) => { const m = { text, actions, me }; chatLog.push(m); chatBox?.append(bubble(m)); chatBox && (chatBox.scrollTop = chatBox.scrollHeight); };
+  const bubble = (m) => {
+    const el = h("div", { class: "msg " + (m.me ? "me" : "") }, m.text);
+    if (m.actions.length) el.append(h("div", { class: "pills" }, m.actions.map(([text, run]) => h("button", { type: "button", class: "pill", onclick: async () => { m.actions = []; el.querySelector(".pills").remove(); await run(); } }, text))));
+    return el;
   };
-
-  function signIn() {
-    const email = field({ type: "email", placeholder: t.email });
-    const note = h("p", { class: "mute" });
-    const redirect = location.origin + location.pathname;
-    page(null, card(t.signin,
-      btn(t.google, async () => must(await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: redirect } }))),
-      email, btn(t.link, async () => { must(await sb.auth.signInWithOtp({ email: email.value.trim(), options: { emailRedirectTo: redirect } })); note.textContent = t.sent; }, "alt"), note));
+  async function apply(cmd, p) {
+    const change = cmd.op === "price" || cmd.op === "add" ? { price: cmd.price, in_stock: true } : cmd.op === "out" ? { in_stock: false } : cmd.op === "in" ? { in_stock: true } : { offer: cmd.op === "offer" ? "Offer" : null };
+    const before = Object.fromEntries(Object.keys(change).map((k) => [k, p[k]]));
+    await update(p.id, change);
+    const what = "price" in change ? `is now ₹${change.price}` : cmd.op === "out" ? "is marked finished" : cmd.op === "in" ? "is in stock" : cmd.op === "offer" ? "is marked as offer" : "offer removed";
+    say(`Done. ${label(p)} ${what}.`, [["Undo", async () => { await update(p.id, before); say(`Undone. ${label(p)} is as before.`); }]]);
   }
-
-  function newShop() {
-    let pos;
-    const name = field({ placeholder: t.name, maxlength: 120 });
-    const where = h("p", { class: "mute" });
-    const agree = h("input", { type: "checkbox", id: "agree" });
-    page(undefined, card(t.create, name,
-      btn(t.loc, () => new Promise((done) => navigator.geolocation.getCurrentPosition(
-        (p) => { pos = p.coords; where.replaceChildren(h("a", { target: "_blank", rel: "noopener", href: `https://www.google.com/maps?q=${pos.latitude},${pos.longitude}` }, t.locOk)); done(); },
-        () => { where.textContent = t.locNo; done(); }, { enableHighAccuracy: true, timeout: 15000 })), "alt"),
-      where, h("label", {}, agree, t.consent), h("br"),
-      btn(t.create, async () => {
-        if (name.value.trim().length < 2 || !pos || !agree.checked) { alert(`${t.name} + ${t.loc} + ✔`); return; }
-        must(await sb.from("shops").insert({ name: name.value.trim(), lat: pos.latitude, lng: pos.longitude }));
-        await route();
-      })));
-  }
-
-  const productRow = (p) => {
-    const f = {
-      name: field({ value: p.name, placeholder: t.item, maxlength: 80 }),
-      size: field({ value: p.size, placeholder: t.size, maxlength: 30 }),
-      price: field({ type: "number", min: 0, step: "0.01", value: p.price, placeholder: t.price }),
-      stock: h("input", { type: "checkbox", checked: p.in_stock !== false }),
+  async function run(cmd) {
+    const found = findItems(cmd.query, cmd.size, products);
+    const exactSize = !cmd.size || found.some((p) => p.size.toLowerCase() === cmd.size.toLowerCase());
+    const guarded = async (p) => {
+      if (cmd.op === "price" && aboveMrp(p.mrp, cmd.price)) return say(`₹${cmd.price} is above the MRP ₹${p.mrp} of ${label(p)}. Change anyway?`, [["Yes, change", () => apply(cmd, p)], ["No", async () => say("Not changed.")]]);
+      if (cmd.op === "price" && strangePrice(Number(p.price), cmd.price)) return say(`${label(p)} was ₹${p.price}. Change to ₹${cmd.price}?`, [["Yes, change", () => apply(cmd, p)], ["No", async () => say("Not changed.")]]);
+      await apply(cmd, p);
     };
-    const el = h("div", { class: "row" }, f.name, f.size, f.price, h("label", {}, f.stock, t.stock));
-    el.value = () => ({ name: f.name.value.trim(), size: f.size.value.trim(), price: f.price.value === "" ? null : Number(f.price.value), in_stock: f.stock.checked });
+    if (cmd.price != null && !(cmd.price >= 0 && cmd.price <= 1000000)) return say("That price does not look right.");
+    if (cmd.price != null && (!found.length || !exactSize || cmd.op === "add" && !found.some((p) => p.name.toLowerCase() === cmd.query))) {
+      let choices = findItems(cmd.query, cmd.size, LIST).filter((x) => !owned(x) && (!cmd.size || x.size.toLowerCase() === cmd.size.toLowerCase())).slice(0, 12);
+      if (!choices.length) {
+        const known = found[0];
+        const name = known?.name || cmd.query.replace(/^./, (c) => c.toUpperCase());
+        choices = [{ name, category: known?.category || categoryOf(cmd.query), size: cmd.size, brand: known?.brand || "", rate: null }];
+      }
+      const one = choices.length === 1;
+      return say(one ? `Add ${label(choices[0])} at ₹${cmd.price} as a new item?` : `Which ${cmd.query} is ₹${cmd.price}? Tap to add.`,
+        [...choices.map((x) => [one ? "Yes, add" : label(x), async () => {
+          if (owned(x)) return say(`${label(x)} is already in your items.`);
+          const item = fromList(x, cmd.price);
+          if (!mrpOk(label(x), item.mrp, cmd.price)) return say("Not added.");
+          await addItem(item); say(`Added. ${label(x)} is ₹${cmd.price}.`);
+        }]), ["Cancel", async () => say("Cancelled.")]]);
+    }
+    if (!found.length) return say(`I could not find "${cmd.query}" in your items.`);
+    if (found.length === 1) return guarded(found[0]);
+    say(`Which ${cmd.query}?`, found.slice(0, 20).map((p) => [label(p), () => guarded(p)]));
+  }
+  async function command(text) {
+    say(text, [], true);
+    if (/^\s*undo\s*$/i.test(text)) { const last = [...chatLog].reverse().find((m) => m.actions[0]?.[0] === "Undo"); if (!last) return say("Nothing to undo."); const [, undo] = last.actions[0]; last.actions = []; return undo(); }
+    let cmds = parseOwner(text);
+    const unclear = (c) => c.op === "unknown" || !findItems(c.query, "", products).length && !findItems(c.query, "", LIST).length && c.query.split(" ").length > 3;
+    if (cmds.some(unclear)) {
+      const { data } = await sb.functions.invoke("owner-ai", { body: { text } });
+      const ai = (data?.commands || []).filter((c) => ["price", "out", "in", "offer", "nooffer", "add"].includes(c.op) && typeof c.query === "string" && (!["price", "add"].includes(c.op) || typeof c.price === "number"));
+      if (ai.length) cmds = ai.map((c) => ({ ...c, query: c.query.toLowerCase(), size: String(c.size || "") }));
+    }
+    for (const c of cmds) {
+      if (c.op === "unknown") say(`I did not understand "${c.raw || c.query}". Say for example: sugar 65, or rice finished.`);
+      else await run(c);
+    }
+  }
+
+  // ---------- tabs ----------
+  async function home(main) {
+    chatBox = h("div", { class: "chat" }, chatLog.map(bubble));
+    if (!chatLog.length) chatBox.append(h("p", { class: "mute" }, "Say or type: “sugar 65”, “Gold Winner oil 1 litre 190”, “rice finished”, “offer on sugar”."));
+    const input = field({ placeholder: "Type a price or change…", maxlength: 500 });
+    const send = () => { const v = input.value.trim(); if (v) { input.value = ""; command(v); } };
+    const qbox = h("div", {}, h("p", { class: "mute none" }, "No questions waiting."));
+    const asked = h("div", {});
+    const confirmed = products.length ? Math.max(...products.map((p) => Date.parse(p.updated_at))) : 0;
+    const hasKey = must(await sb.rpc("has_own_key"));
+    main.append(
+      card("", h("label", { class: "switch" }, h("input", { type: "checkbox", id: "open", checked: !shop.is_closed, onchange: (e) => saveShop({ is_closed: !e.target.checked }) }), "Shop is open")),
+      !hasKey && Date.now() - Date.parse(shop.created_at) > 2 * 86400000 && h("div", { class: "card warn" }, "Add your own AI key in the Shop tab to get your own AI limit."),
+      card("Update by talking", chatBox, h("form", { class: "say", onsubmit: (e) => { e.preventDefault(); send(); } }, input, h("button", {}, "Send"), mic(command)),
+        btn("Set manually", () => { tab = "items"; view = "mine"; return render(); }, "alt wide")),
+      card("Customer questions", qbox),
+      products.length > 0 && card("Prices still correct?", h("p", { class: "mute" }, "Last update: " + new Date(confirmed).toLocaleDateString("en-GB", { day: "numeric", month: "short" })),
+        btn("Yes, all same today", async () => { must(await sb.rpc("confirm_prices")); await load(); toast("Customers now see today's date"); })),
+      card("Customers asked for", asked));
+    const refresh = () => questionList(qbox, asked).catch(() => { });
+    await refresh(); timer = setInterval(refresh, window.POLL_MS || 5000);
+  }
+
+  let waiting = null;
+  async function questionList(box, asked) {
+    const rows = must(await sb.from("questions").select("id,question,product_id,topic,answer,created_at").eq("shop_id", shop.id).order("created_at", { ascending: false }).limit(100));
+    const count = {};
+    for (const r of rows) if (r.topic && Date.now() - Date.parse(r.created_at) < 7 * 86400000) count[r.topic.toLowerCase()] = (count[r.topic.toLowerCase()] || 0) + 1;
+    const top = Object.entries(count).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    asked.replaceChildren(...(top.length ? top.map(([t, n]) => h("p", {}, `${t}: ${n} time${n > 1 ? "s" : ""} this week`)) : [h("p", { class: "mute" }, "Nothing yet.")]));
+    const open = rows.filter((r) => !r.answer);
+    if (waiting !== null && open.length > waiting) { toast("New customer question"); beep(); navigator.vibrate?.(200); }
+    waiting = open.length;
+    const ids = new Set(open.map((r) => r.id));
+    for (const el of [...box.querySelectorAll("[data-q]")]) if (!ids.has(el.dataset.q)) el.remove();
+    // Only add new ones, so a half-typed reply is not wiped.
+    for (const q of open) {
+      if (box.querySelector(`[data-q="${q.id}"]`)) continue;
+      const p = products.find((x) => x.id === q.product_id);
+      const reply = field({ placeholder: "Your reply", maxlength: 500 });
+      const name = field({ placeholder: "Item name (optional)", value: p?.name || "", maxlength: 80 });
+      const price = field({ type: "number", min: 0, step: "0.01", placeholder: "₹ price to save (optional)" });
+      box.append(h("div", { class: "question", "data-q": q.id }, h("p", {}, h("b", {}, q.question)), h("div", { class: "say" }, reply, mic((v) => { reply.value = v; })), name, price,
+        btn("Send reply", async () => {
+          if (!reply.value.trim()) return toast("Type your reply first");
+          if (price.value !== "" && name.value.trim()) {
+            if (p && name.value.trim() === p.name) await update(p.id, { price: Number(price.value), in_stock: true });
+            else await addItem({ name: name.value.trim(), category: categoryOf(name.value), size: "", price: Number(price.value) });
+          }
+          must(await sb.from("questions").update({ answer: reply.value.trim() }).eq("id", q.id));
+          toast("Reply sent"); await questionList(box, asked);
+        })));
+    }
+    box.querySelector(".none").hidden = open.length > 0;
+  }
+
+  const money = (value, label) => field({ type: "number", min: 0, step: "0.01", value, placeholder: label, inputmode: "decimal" });
+  const read = (input) => input.value === "" ? null : Number(input.value);
+  let view = "mine", category = "", search = "", openItem = "";
+  function items(main) {
+    const body = h("div");
+    const choose = (next) => { view = next; category = ""; search = ""; openItem = ""; render(); };
+    main.append(pills([["mine", `My items (${products.length})`], ["list", "Add from full list"], ["new", "New item"]], view, choose), body);
+    ({ mine: myItems, list: fullList, new: newItem })[view](body);
+  }
+
+  const itemCard = (p) => {
+    const cost = money(p.price, "₹ Your price"), mrp = money(p.mrp, "₹ MRP (optional)");
+    const brand = field({ value: p.brand || "", placeholder: "Brand (optional)", maxlength: 100 });
+    const offer = field({ value: p.offer || "", placeholder: "Offer (optional), e.g. 2 for ₹90", maxlength: 100 });
+    const stock = h("input", { type: "checkbox", checked: p.in_stock });
+    const push = h("input", { type: "checkbox", checked: p.push });
+    const photo = photoInput();
+    const el = h("details", { class: "item", "data-item": label(p), open: openItem === p.id },
+      h("summary", {}, p.photo && h("img", { class: "thumb", alt: "", src: photoUrl(p.photo) }), h("b", {}, label(p)),
+        h("span", { class: "mute" }, ` ${p.price == null ? "no price" : "₹" + p.price}${p.in_stock ? "" : " · finished"}${p.offer ? " · offer" : ""}`)),
+      h("label", {}, "Your price", cost), h("label", {}, "MRP", mrp), h("label", {}, "Brand", brand), offer,
+      h("label", {}, stock, "In stock"), h("label", {}, push, "Push this item"),
+      h("label", { class: "block" }, p.photo ? "Change photo" : "Add photo (optional)", photo),
+      btn("Save", async () => {
+        if (!mrpOk(label(p), read(mrp), read(cost))) return;
+        const change = { price: read(cost), mrp: read(mrp), brand: brand.value.trim() || null, offer: offer.value.trim() || null, in_stock: stock.checked, push: push.checked };
+        if (photo.files[0]) change.photo = await upload(photo.files[0]);
+        const old = p.photo;
+        openItem = ""; await update(p.id, change);
+        if (change.photo) await dropPhoto(old);
+        toast("Saved"); await render();
+      }),
+      btn("Remove", async () => { if (confirm("Remove " + label(p) + "?")) { must(await sb.from("products").delete().eq("id", p.id)); await dropPhoto(p.photo); await load(); await render(); } }, "alt"));
+    el.addEventListener("toggle", () => { if (el.open) openItem = p.id; });
     return el;
   };
 
-  function firstItems(shop) {
-    const rows = CATALOG.map(([name, size, aliases]) => ({ aliases, el: productRow({ name, size }) }));
-    page(shop, card(t.items, h("p", { class: "mute" }, t.itemsHelp), rows.map((r) => r.el),
-      btn(t.save, async () => {
-        const list = rows.map((r) => ({ shop_id: shop.id, aliases: r.aliases, ...r.el.value() })).filter((x) => x.name);
-        if (list.length) must(await sb.from("products").insert(list));
-        await route();
-      })));
+  // Category pills plus a search box above a list that redraws as the owner types.
+  function browse(body, title, source, draw, empty) {
+    const list = h("div");
+    const show = () => {
+      const s = search.trim().toLowerCase();
+      const hit = source().filter((x) => (s ? `${x.name} ${x.brand || ""} ${x.category}`.toLowerCase().includes(s) : !category || x.category === category));
+      list.replaceChildren(...(hit.length ? hit.map(draw) : [h("p", { class: "mute" }, empty)]));
+    };
+    const used = CATEGORIES.filter((c) => source().some((x) => x.category === c));
+    body.append(card(title, field({ placeholder: "Search", value: search, oninput: (e) => { search = e.target.value; show(); } }),
+      pills([...(view === "mine" ? [["", "All"]] : []), ...used.map((c) => [c, c])], category, (c) => { category = c; search = ""; render(); }), list));
+    show();
+  }
+
+  function myItems(body) {
+    browse(body, "Your items", () => products, itemCard, "Nothing here. Add from the full list.");
+  }
+
+  function fullList(body) {
+    if (!category) category = LIST[0].category;
+    browse(body, "Add from full list", () => LIST, (x) => {
+      const has = owned(x);
+      const price = money(x.rate, "₹ Your price");
+      return h("div", { class: "item", "data-item": label(x) }, h("b", {}, label(x)), h("p", { class: "mute" }, x.brand, x.rate != null && ` · ${x.loose ? "typical rate" : "MRP"} ₹${x.rate}`),
+        has ? h("p", { class: "mute" }, "✓ Already in your items") : h("div", { class: "say" }, price, btn("Add", async () => {
+          const item = fromList(x, read(price));
+          if (!mrpOk(label(x), item.mrp, item.price)) return;
+          await addItem(item); toast("Added"); await render();
+        })));
+    }, "Not in the list. Use “New item”.");
+  }
+
+  function newItem(body) {
+    const name = field({ placeholder: "Item name", maxlength: 80 });
+    const brand = field({ placeholder: "Brand (optional)", maxlength: 100 });
+    const size = field({ placeholder: "Size, e.g. 1 kg, 500 ml, 1 pc", maxlength: 30 });
+    const cost = money("", "₹ Your price"), mrp = money("", "₹ MRP (optional)");
+    const kind = h("select", { "aria-label": "Category" }, CATEGORIES.map((c) => h("option", { value: c }, c)));
+    kind.value = "Other";
+    const photo = photoInput();
+    body.append(card("Add a new item", name, brand, size, h("label", { class: "block" }, "Category", kind), cost, mrp,
+      h("label", { class: "block" }, "Photo (optional)", photo),
+      btn("Add item", async () => {
+        const item = { name: name.value.trim(), size: size.value.trim(), brand: brand.value.trim() || null, category: kind.value, price: read(cost), mrp: read(mrp) };
+        if (!item.name) return toast("Type the item name");
+        if (owned(item)) return toast("Already added. See My items.");
+        if (!mrpOk(label(item), item.mrp, item.price)) return;
+        if (photo.files[0]) item.photo = await upload(photo.files[0]);
+        await addItem(item); toast("Added"); await render();
+      }, "wide")));
+  }
+
+  // ---------- first time: the owner must confirm the basic pack ----------
+  function basicSetup() {
+    const basics = LIST.filter((x) => x.basic);
+    const groups = [...new Set(basics.map((x) => x.category))];
+    const key = "basic:" + shop.id;
+    let saved = {};
+    try { saved = JSON.parse(remember(key)) || {}; } catch { }
+    const draft = { step: Math.min(saved.step || 0, groups.length - 1), rows: saved.rows || {} };
+    const row = (x) => draft.rows[label(x)] ||= { sell: true, price: x.rate };
+    const keep = () => remember(key, JSON.stringify(draft));
+    const chosen = () => basics.filter((x) => row(x).sell);
+    const go = (step) => { draft.step = step; keep(); draw(); scrollTo(0, 0); };
+    function draw() {
+      const group = groups[draft.step], last = draft.step === groups.length - 1;
+      const lines = basics.filter((x) => x.category === group).map((x) => {
+        const r = row(x);
+        const sell = h("input", { type: "checkbox", checked: r.sell, "aria-label": "I sell " + label(x), onchange: () => { r.sell = sell.checked; price.disabled = !r.sell; keep(); } });
+        const price = field({ type: "number", min: 0, step: "0.01", value: r.price, placeholder: "₹ Price", inputmode: "decimal", disabled: !r.sell, oninput: () => { r.price = price.value === "" ? null : Number(price.value); keep(); } });
+        price.setAttribute("aria-label", "Price of " + label(x));
+        return h("div", { class: "basic", "data-item": label(x) }, sell,
+          h("div", {}, h("b", {}, x.name), h("p", { class: "mute" }, `${x.size} · ${x.brand} · ${x.loose ? "typical rate" : "MRP"} ₹${x.rate}`)), price);
+      });
+      app.replaceChildren(header(shop.name, "Confirm your basic items"), h("main", { class: "tabbed" },
+        h("p", {}, "Check each price. Keep it, or type your own selling price. Untick what you do not sell."),
+        card(`${group} (${draft.step + 1} of ${groups.length})`, lines)),
+        h("div", { class: "bar" }, h("div", { class: "say steps" },
+          draft.step > 0 && btn("Back", () => go(draft.step - 1), "alt"),
+          btn(last ? `Confirm ${chosen().length} items` : "Next", async () => {
+            const bad = basics.filter((x) => x.category === group && row(x).sell && !(row(x).price >= 0 && row(x).price !== null));
+            if (bad.length) return toast("Type a price for " + bad[0].name);
+            const high = basics.filter((x) => x.category === group && row(x).sell && !x.loose && row(x).price > x.rate);
+            if (high.length && !confirm(`Above MRP: ${high.map((x) => `${x.name} ₹${row(x).price}`).join(", ")}. Keep these prices?`)) return;
+            if (!last) return go(draft.step + 1);
+            if (!chosen().length) return toast("Tick at least one item");
+            await load();
+            const add = chosen().filter((x) => !owned(x)).map((x) => ({ shop_id: shop.id, aliases: [], ...fromList(x, row(x).price) }));
+            if (add.length) must(await sb.from("products").insert(add));
+            await saveShop({ basic_done: true });
+            await load(); await render();
+          }, "grow"))));
+    }
+    draw();
+  }
+
+  function agent(main) {
+    const f = (key, placeholder, type = "text") => field({ type, value: (shop[key] || "").slice(0, type === "time" ? 5 : 200), placeholder, id: key, maxlength: key === "phone" ? 20 : 200 });
+    const from = f("open_time", "Opens at", "time"), to = f("close_time", "Closes at", "time");
+    const phone = f("phone", "Phone number"), delivery = f("delivery", "Delivery, e.g. within 1 km above ₹500"), payment = f("payment", "Payment, e.g. cash and UPI");
+    main.append(
+      card("How should your agent talk?", pills([["friendly", "Friendly"], ["polite", "Polite and respectful"]], shop.tone, async (tone) => { await saveShop({ tone }); await render(); })),
+      card("Shop timing", h("label", {}, "Opens at", from), h("label", {}, "Closes at", to)),
+      card("Shop details", h("p", { class: "mute" }, "The agent uses only what you write here."), phone, delivery, payment),
+      btn("Save", async () => {
+        if (!from.value !== !to.value) return toast("Set both opening and closing time");
+        await saveShop({ open_time: from.value || null, close_time: to.value || null, phone: phone.value.trim() || null, delivery: delivery.value.trim() || null, payment: payment.value.trim() || null });
+      }, "wide"),
+      h("a", { class: "button alt wide", href: "shop.html?s=" + shop.slug, target: "_blank", rel: "noopener" }, "Try your agent"));
   }
 
   async function keyCard() {
     const has = must(await sb.rpc("has_own_key"));
     const key = field({ type: "password", placeholder: "AI key", autocomplete: "off" });
-    const call = async (body) => { const { error } = await sb.functions.invoke("gemini-key", { body }); if (error) { alert(t.err); return; } await route(); };
-    if (has) return card(t.key, h("p", {}, t.have), btn(t.del, () => call({ remove: true }), "alt"));
-    return card(t.key, h("p", {}, t.keyWhy), h("p", { class: "mute" }, t.keySteps), key, btn(t.keyAdd, () => call({ key: key.value.trim() })));
+    const call = async (body) => { const { error } = await sb.functions.invoke("gemini-key", { body }); if (error) return alert("Could not save the key. Check it and try again."); toast("Saved"); await render(); };
+    if (has) return card("Your own AI key", h("p", {}, "Your key is saved."), btn("Remove key", () => call({ remove: true }), "alt"));
+    return card("Your own AI key (optional)", h("p", { class: "mute" }, "Without it, the app's key is used. To add yours: open aistudio.google.com/apikey → Create API key → paste here."), key, btn("Add your API key", () => call({ key: key.value.trim() })));
   }
 
-  async function questionList(shop, box, products) {
-    const rows = must(await sb.from("questions").select("id,question,product_id,created_at").eq("shop_id", shop.id).is("answer", null).order("created_at").limit(30));
-    const ids = new Set(rows.map((r) => r.id));
-    for (const el of [...box.querySelectorAll("[data-q]")]) if (!ids.has(el.dataset.q)) el.remove();
-    // Only add new ones, so a half-typed reply is not wiped.
-    for (const q of rows) {
-      if (box.querySelector(`[data-q="${q.id}"]`)) continue;
-      const p = products.find((x) => x.id === q.product_id);
-      const reply = field({ placeholder: t.reply, maxlength: 500 });
-      const keep = h("input", { type: "checkbox", checked: !!p });
-      const row = productRow(p || { name: "", size: "" });
-      box.append(h("div", { class: "card warn", "data-q": q.id }, h("p", {}, h("b", {}, q.question)), reply, h("label", {}, keep, t.keep), row,
-        btn(t.send, async () => {
-          if (!reply.value.trim()) return;
-          if (keep.checked) {
-            const v = row.value();
-            if (v.name) must(p ? await sb.from("products").update(v).eq("id", p.id) : await sb.from("products").insert({ shop_id: shop.id, aliases: [], ...v }));
-          }
-          must(await sb.from("questions").update({ answer: reply.value.trim() }).eq("id", q.id));
-          await route();
-        })));
-    }
-    box.querySelector(".none").hidden = rows.length > 0;
-  }
-
-  async function dashboard(shop, products) {
+  async function shopTab(main) {
     const link = new URL("shop.html?s=" + shop.slug, location.href).href;
-    const qbox = h("div", {}, h("p", { class: "mute none" }, t.noq));
-    const quick = h("textarea", { placeholder: t.quickEx, rows: 2, "aria-label": t.quick });
-    const preview = h("div");
-    const check = btn(t.preview, () => {
-      const res = parseQuick(quick.value, products);
-      const good = res.filter((r) => !r.error);
-      preview.replaceChildren(...res.map((r) => h("p", { class: r.error ? "err" : "" }, r.error ? `${t.unknown}: ${r.part}` : `${r.product.name} ${r.product.size} → ${r.change.price != null ? "₹" + r.change.price : "✕ " + t.stock}`)),
-        good.length ? btn(t.confirm, async () => { for (const r of good) must(await sb.from("products").update(r.change).eq("id", r.product.id)); await route(); }) : "");
-    }, "alt");
-    const list = products.map((p) => {
-      const row = productRow(p);
-      return h("div", {}, row, btn(t.save, async (b) => { must(await sb.from("products").update(row.value()).eq("id", p.id)); b.textContent = t.saved; }, "alt"),
-        btn(t.del, async () => { if (confirm(t.del + ": " + p.name)) { must(await sb.from("products").delete().eq("id", p.id)); await route(); } }, "alt"));
-    });
-    const fresh = productRow({ name: "", size: "" });
-    const key = await keyCard();
-    const old = Date.now() - Date.parse(shop.created_at) > 2 * 86400000;
-    const remind = old && !key.textContent.includes(t.have) && h("div", { class: "card warn" }, t.keyWhy + " ↓");
-    page(shop, shop.blocked && h("div", { class: "card warn" }, t.blocked), remind,
-      card(t.questions, qbox),
-      card(t.quick, quick, check, preview),
-      card(t.share, h("input", { readonly: true, value: link }), btn(t.copy, async (b) => { await navigator.clipboard.writeText(link); b.textContent = t.copied; }), h("p", { class: "mute" }, t.maps)),
-      card(t.items, list, h("hr"), fresh, btn(t.add, async () => { const v = fresh.value(); if (v.name) { must(await sb.from("products").insert({ shop_id: shop.id, aliases: [], ...v })); await route(); } })),
-      key);
-    const refresh = () => questionList(shop, qbox, products).catch(() => { });
-    await refresh(); timer = setInterval(refresh, window.POLL_MS || 5000);
+    const name = field({ value: shop.name, placeholder: "Shop's full name", maxlength: 120 });
+    const qr = h("div", { class: "qr" });
+    if (window.QRCode) new window.QRCode(qr, { text: link, width: 180, height: 180 });
+    main.append(
+      card("Your shop link", h("input", { readonly: true, value: link, "aria-label": "Shop link" }), btn("Copy link", async () => { await navigator.clipboard.writeText(link); toast("Copied"); }), qr,
+        h("p", { class: "mute" }, "Google Maps: open your Business Profile → Edit profile → Website, and paste this link. Print the QR code and keep it at the counter.")),
+      card("Shop name and location", name, btn("Save name", () => name.value.trim().length > 1 && saveShop({ name: name.value.trim() })),
+        btn("Update location", () => new Promise((done) => navigator.geolocation.getCurrentPosition(async (p) => { await saveShop({ lat: p.coords.latitude, lng: p.coords.longitude }); done(); }, () => { toast("Could not get location"); done(); }, { enableHighAccuracy: true, timeout: 15000 })), "alt")),
+      await keyCard(),
+      btn("Sign out", async () => { await sb.auth.signOut(); shop = null; chatLog = []; await route(); }, "alt wide"));
   }
 
+  const TABS = [["home", "Home", home], ["items", "Items", items], ["agent", "My Agent", agent], ["shop", "Shop", shopTab]];
+  let drawing = 0;
+  async function render() {
+    const turn = ++drawing;
+    clearInterval(timer); waiting = null; chatBox = null;
+    const main = h("main", { class: "tabbed" });
+    await TABS.find((t) => t[0] === tab)[2](main);
+    if (turn !== drawing) return;
+    app.replaceChildren(header(shop.name, "Owner"), main,
+      h("nav", {}, TABS.map(([id, text]) => h("button", { type: "button", class: id === tab ? "sel" : "", onclick: () => { tab = id; render(); scrollTo(0, 0); } }, text))));
+    if (chatBox) chatBox.scrollTop = chatBox.scrollHeight;
+  }
+
+  // ---------- sign in and first setup ----------
+  function signIn() {
+    const email = field({ type: "email", placeholder: "Your email" });
+    const note = h("p", { class: "mute" });
+    const redirect = location.origin + location.pathname;
+    app.replaceChildren(header("NearShop", "For shop owners"), h("main", {}, card("Sign in to manage your shop",
+      btn("Sign in with Google", async () => must(await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: redirect } })), "wide"),
+      email, btn("Email me a sign-in link", async () => { must(await sb.auth.signInWithOtp({ email: email.value.trim(), options: { emailRedirectTo: redirect } })); note.textContent = "Check your email for the link."; }, "alt wide"), note),
+      h("p", { class: "mute" }, h("a", { href: "privacy.html" }, "Privacy and terms"))));
+  }
+  function newShop() {
+    let pos;
+    const name = field({ placeholder: "Shop's full name", maxlength: 120 });
+    const where = h("p", { class: "mute" });
+    const agree = h("input", { type: "checkbox", id: "agree" });
+    app.replaceChildren(header("NearShop", "For shop owners"), h("main", {}, card("Create my shop", name,
+      btn("Use my location", () => new Promise((done) => navigator.geolocation.getCurrentPosition(
+        (p) => { pos = p.coords; where.replaceChildren(h("a", { target: "_blank", rel: "noopener", href: `https://www.google.com/maps?q=${pos.latitude},${pos.longitude}` }, "Location taken. Check it on the map")); done(); },
+        () => { where.textContent = "Could not get location. Allow location and try again, standing in the shop."; done(); }, { enableHighAccuracy: true, timeout: 15000 })), "alt"),
+      where, h("label", {}, agree, "I agree that my prices can be shown and compared with other shops."),
+      btn("Create my shop", async () => {
+        if (name.value.trim().length < 2 || !pos || !agree.checked) return alert("Enter the shop name, use your location and tick the box.");
+        must(await sb.from("shops").insert({ name: name.value.trim(), lat: pos.latitude, lng: pos.longitude }));
+        await route();
+      }, "wide"))));
+  }
   async function route() {
     clearInterval(timer);
     const { data: { session } } = await sb.auth.getSession();
     if (!session) return signIn();
-    const shop = must(await sb.from("shops").select("*").maybeSingle());
+    shop = must(await sb.from("shops").select("*").maybeSingle());
     if (!shop) return newShop();
-    const products = must(await sb.from("products").select("*").eq("shop_id", shop.id).order("name"));
-    if (!products.length) return firstItems(shop);
-    if (!remember("keyStep:" + shop.id)) {
-      const has = must(await sb.rpc("has_own_key"));
-      if (!has) return page(shop, await keyCard(), btn(t.skip, () => { remember("keyStep:" + shop.id, "1"); return route(); }, "alt"));
-    }
-    await dashboard(shop, products);
+    await load();
+    if (!shop.basic_done) return basicSetup();
+    await render();
   }
   await route();
 })();

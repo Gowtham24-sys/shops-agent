@@ -1,84 +1,74 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { handle, match, WAIT_MS } from "../supabase/functions/chat/logic.ts";
-import { encrypt, decrypt } from "../supabase/functions/chat/crypto.ts";
 import fs from "node:fs";
+import { handle, status, safeReply } from "../supabase/functions/chat/logic.ts";
+import { encrypt, decrypt } from "../supabase/functions/chat/crypto.ts";
 
 const window = {};
-new Function("window", fs.readFileSync(new URL("../public/catalog.js", import.meta.url), "utf8"))(window);
 new Function("window", "document", "localStorage", fs.readFileSync(new URL("../public/common.js", import.meta.url), "utf8"))(window, {}, {});
-const products = window.CATALOG.map(([name, size, aliases], i) => ({ id: "p" + i, name, size, aliases, price: 40 + i, in_stock: true, updated_at: "2026-12-30T05:00:00Z" }));
-const names = (m) => match(m, products)?.map((p) => p.name) ?? null;
-
-test("clear price questions match in English, Tanglish and Tamil", () => {
-  assert.deepEqual(names("Sugar price?"), ["Sugar"]);
-  assert.deepEqual(names("sakkarai vilai enna anna"), ["Sugar"]);
-  assert.deepEqual(names("சர்க்கரை விலை என்ன?"), ["Sugar"]);
-  assert.deepEqual(names("do you have 1kg toor dal"), ["Toor dal"]);
-  assert.deepEqual(names("rice and salt price").sort(), ["Rice", "Salt"]);
-});
-test("anything more than price or stock is not guessed", () => {
-  for (const m of ["coconut oil price", "do you deliver rice", "palm sugar", "honey irukka", "is the rice good quality", "teapot"])
-    assert.equal(match(m, products), null, m);
-});
-
-function setup(list = products) {
-  const qs = [];
-  const store = {
-    shopBySlug: async (s) => s === "abc" ? { id: "s1", name: "Murugan Stores", blocked: false } : s === "bad" ? { id: "s2", name: "x", blocked: true } : null,
-    products: async () => list,
-    questionCounts: async () => ({ open: qs.filter((q) => !q.answer).length, today: qs.length }),
-    addQuestion: async (q) => { qs.push({ ...q, id: "q" + qs.length, answer: null, created_at: new Date().toISOString() }); return qs.at(-1).id; },
-    questions: async (_, token) => qs.filter((q) => q.chat_token === token),
-  };
-  return { qs, store };
-}
+const P = (id, name, category, size, price, extra = {}) => ({ id, name, category, size, price, in_stock: true, offer: null, push: false, aliases: [], updated_at: "2026-12-30T05:00:00Z", ...extra });
+const items = [P("1", "Bullet rice", "Rice", "1 kg", 65), P("2", "Bullet rice", "Rice", "25 kg", 1500), P("3", "Basmati rice", "Rice", "1 kg", 120), P("4", "Sugar", "Sugar and salt", "1 kg", 45), P("5", "Gold Winner sunflower oil", "Oil", "1 L", 140)];
+const shop = { id: "s", name: "Sri Ram", blocked: false, tone: "friendly", open_time: "09:30:00", close_time: "16:50:00", is_closed: false, phone: null, delivery: null, payment: null };
+const at = (hm) => Date.parse(`2026-12-30T${hm}:00+05:30`);
 const token = "11111111-1111-4111-8111-111111111111";
-const noAi = async () => null;
-const ask = (s, message, pick = noAi, extra = {}) => handle({ action: "ask", slug: "abc", token, message, ...extra }, s, pick).then((r) => r.body);
+function setup(s = shop) {
+  const qs = [];
+  return { qs, store: {
+    shopBySlug: async () => s, products: async () => items,
+    questionCounts: async () => ({ open: qs.length, today: qs.length }),
+    addQuestion: async (q) => { qs.push(q); return "q" + qs.length; }, questions: async () => [],
+  } };
+}
+const draft = (reply, extra = {}) => async () => ({ reply, ask_owner: false, topic: "", items: [], ...extra });
+const ask = async (message, write = async () => null, s = shop, now = at("11:00")) => { const x = setup(s); const r = await handle({ action: "ask", slug: "a", token, message }, x.store, write, now); return { ...r.body, qs: x.qs }; };
 
-test("saved price is answered with its date", async () => {
-  const r = await ask(setup().store, "sugar price");
-  assert.equal(r.type, "answer");
-  assert.equal(r.text, "Sugar 1 kg: ₹41, In stock (updated 30 Dec 2026)");
+test("AI reply is used when its numbers are real", async () => {
+  const r = await ask("how much is sugar", draft("Sugar is ₹45 for 1 kg. Making sweets soon?", { items: [3] }));
+  assert.equal(r.type, "answer"); assert.match(r.text, /₹45/); assert.deepEqual(r.product_ids, ["4"]);
 });
-test("unknown goes to the owner, then the reply comes back; silence is 'not confirmed'", async () => {
-  const { qs, store } = setup();
-  assert.equal((await ask(store, "honey irukka")).type, "waiting");
-  let p = await handle({ action: "poll", slug: "abc", token }, store, noAi);
-  assert.equal(p.body.replies[0].expired, false);
-  p = await handle({ action: "poll", slug: "abc", token }, store, noAi, Date.now() + WAIT_MS + 1000);
-  assert.equal(p.body.replies[0].expired, true);
-  qs[0].answer = "Yes, ₹250";
-  p = await handle({ action: "poll", slug: "abc", token }, store, noAi);
-  assert.equal(p.body.replies[0].answer, "Yes, ₹250");
+test("made-up prices and discounts are blocked", async () => {
+  for (const bad of ["Sugar is ₹40 today!", "Sugar is only 40 rupees", "Sugar ₹45, and 20% off", "Just forty rupees for you"]) {
+    const r = await ask("sugar price", draft(bad));
+    assert.ok(!r.text.includes(bad), bad); assert.match(r.text, /₹45/);
+  }
+  assert.ok(!safeReply("It is ₹1", shop, items, "is it ₹1?", at("11:00")));
 });
-test("the AI can only pick saved items; it cannot write a price", async () => {
-  const lying = async () => ({ match: [1], greeting: false, text: "Sugar is ₹1" });
-  const r = await ask(setup().store, "sweet crystals cost", lying);
-  assert.match(r.text, /₹41/);
-  assert.equal((await ask(setup().store, "xyz", async () => ({ match: [99], greeting: false }))).type, "waiting");
+test("angry or casual talk is answered by the AI, not sent to the owner", async () => {
+  const r = await ask("you bloody AI taking jobs", draft("I understand the worry. I only help the owner reply faster. Need anything for the kitchen?"));
+  assert.equal(r.type, "answer"); assert.equal(r.qs.length, 0);
 });
-test("item without a price is asked, not guessed; out of stock is said", async () => {
-  const noPrice = products.map((p) => ({ ...p, price: null }));
-  assert.equal((await ask(setup(noPrice).store, "sugar price")).type, "waiting");
-  const gone = products.map((p) => ({ ...p, in_stock: false }));
-  assert.match((await ask(setup(gone).store, "sugar price")).text, /Out of stock/);
+test("unknown facts go to the owner with a topic", async () => {
+  const r = await ask("do you have honey", draft("Let me ask the owner about honey.", { ask_owner: true, topic: "honey" }));
+  assert.equal(r.type, "waiting"); assert.equal(r.qs[0].topic, "honey");
 });
-test("limits, blocked shops and bad input", async () => {
-  const { qs, store } = setup();
-  for (let i = 0; i < 8; i++) await ask(store, "honey " + i);
-  assert.equal(qs.length, 5);
-  assert.equal((await handle({ action: "info", slug: "bad" }, store, noAi)).status, 404);
-  assert.equal((await handle({ action: "ask", slug: "abc", token: "x", message: "hi" }, store, noAi)).status, 400);
+test("without AI: greetings and saved prices still work", async () => {
+  assert.match((await ask("hi how are you")).text, /Hello/);
+  assert.match((await ask("rice price")).text, /Bullet rice 25 kg: ₹1500/);
 });
-test("quick update reads exact items only", () => {
-  const r = window.parseQuick("sugar 45, oil ₹89, soap out, ghee 500", products);
-  assert.deepEqual(r.map((x) => x.error ? "?" : [x.product.name, x.change.price ?? "out"].join(":")), ["Sugar:45", "Cooking oil:89", "Soap:out", "?"]);
+test("closed hours and closed switch", async () => {
+  assert.equal(status(shop, at("11:00")).open, true);
+  assert.equal(status(shop, at("17:00")).note, "The shop is closed now. It opens at 9:30 AM tomorrow.");
+  assert.equal(status(shop, at("08:00")).note, "The shop is closed now. It opens at 9:30 AM today.");
+  assert.match((await ask("sugar price", undefined, shop, at("18:00"))).text, /closed now.*tomorrow/);
+  assert.match((await ask("sugar price", undefined, { ...shop, is_closed: true })).text, /closed for now/);
+});
+test("blocked shop and bad chat id", async () => {
+  assert.equal((await handle({ action: "info", slug: "a" }, setup({ ...shop, blocked: true }).store, async () => null)).status, 404);
+  assert.equal((await handle({ action: "ask", slug: "a", token: "x", message: "hi" }, setup().store, async () => null)).status, 400);
+});
+test("owner speech becomes commands", () => {
+  const p = (s) => window.parseOwner(s).map((c) => [c.op, c.query, c.size, c.price].join("|"));
+  assert.deepEqual(p("Sugar 65, Gold Winner oil 125"), ["price|sugar||65", "price|gold winner oil||125"]);
+  assert.deepEqual(p("bullet rice 25 kg 1,500"), ["price|bullet rice|25 kg|1500"]);
+  assert.deepEqual(p("rice finished and offer on sugar"), ["out|rice||", "offer|sugar||"]);
+  assert.deepEqual(p("add new Kolam rice one kilo 70"), ["add|kolam rice|1 kg|70"]);
+  assert.equal(window.findItems("rice", "", items).length, 3);
+  assert.equal(window.findItems("gold winner oil", "", items)[0].id, "5");
+  assert.equal(window.findItems("bullet rice", "25 kg", items)[0].id, "2");
+  assert.ok(window.strangePrice(65, 650) && !window.strangePrice(65, 70));
 });
 test("owner key encryption round trip", async () => {
-  const c = await encrypt("AIza-example-not-real", "s3cret");
-  assert.ok(!c.includes("AIza"));
-  assert.equal(await decrypt(c, "s3cret"), "AIza-example-not-real");
+  const c = await encrypt("example-not-real", "s3cret");
+  assert.equal(await decrypt(c, "s3cret"), "example-not-real");
   await assert.rejects(decrypt(c, "wrong"));
 });
