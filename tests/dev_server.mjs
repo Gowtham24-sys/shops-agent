@@ -55,6 +55,6 @@ export const server = http.createServer(async (req, res) => {
   const file = path.join(root, url.pathname === "/" ? "index.html" : path.normalize(url.pathname));
   if (!file.startsWith(root) || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
   let body = fs.readFileSync(file);
-  if (file.endsWith("index.html")) body = String(body).replace(/https:\/\/cdn\.jsdelivr\.net[^"]+/, "/fake-supabase.js");
+  if (/(index|test)\.html$/.test(file)) body = String(body).replace(/https:\/\/cdn\.jsdelivr\.net[^"]+/, "/fake-supabase.js");
   send(res, { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml" }[path.extname(file)] + "; charset=utf-8", body);
 }).listen(8787, "127.0.0.1", () => console.log("demo on http://127.0.0.1:8787"));
