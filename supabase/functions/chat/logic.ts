@@ -12,7 +12,8 @@ export interface Store {
 export type Turn = { me: boolean; text: string };
 export type BillLine = { item: number; qty: number };
 export type Draft = { reply: string; ask_owner: boolean; topic: string; items: number[]; bill?: BillLine[] };
-export type Writer = (shopId: string, system: string, user: string) => Promise<Draft | null>;
+/** "busy" means the AI service failed for the moment; null means there is no AI for this shop. */
+export type Writer = (shopId: string, system: string, user: string) => Promise<Draft | "busy" | null>;
 
 export const WAIT_MS = 3 * 60 * 1000;
 const MAX_OPEN = 5, MAX_PER_DAY = 100;
@@ -184,9 +185,14 @@ export async function handle(input: any, store: Store, write: Writer, now = Date
   const system = prompt(shop, items, now, `${past.slice(-4).map((t) => String(t?.text ?? "").slice(0, 400)).join(" ")} ${message}`);
   const user = `EARLIER:\n${talk || "(none)"}\n\nCustomer now: ${message}`;
   const usable = (d: Draft | null) => !!d?.reply && d.reply.length <= 1500 && safeReply(d.reply, shop, items, message, d.bill);
-  const first = await write(shop.id, system, user);
+  const answer = await write(shop.id, system, user);
+  const busy = answer === "busy";
+  const first = answer === "busy" ? null : answer;
   let draft = first;
-  if (first && !usable(first)) draft = await write(shop.id, system, `${user}\n\n(Your last reply had a money figure that is not in the shop data or not a correct sum. Answer again, using only listed prices and filling "bill" for any total.)`);
+  if (first && !usable(first)) {
+    const again = await write(shop.id, system, `${user}\n\n(Your last reply had a money figure that is not in the shop data or not a correct sum. Answer again, using only listed prices and filling "bill" for any total.)`);
+    draft = again === "busy" ? null : again;
+  }
   if (usable(draft)) {
     const told = draft!.items.map((i) => items[i]).filter(Boolean).slice(0, 3);
     if (draft!.ask_owner) return askOwner(message, told[0]?.id ?? null, draft!.topic.slice(0, 60) || null, draft!.reply);
@@ -198,17 +204,26 @@ export async function handle(input: any, store: Store, write: Writer, now = Date
   if (lines.length) return ok({ type: "answer", text: closed(`${lines.map((l) => `${l.qty} × ${label(l.p)} = ₹${l.amount}`).join("\n")}\nTotal: ₹${total}`), product_ids: [] });
   const basic = basicReply(shop, items, message);
   if (basic) return ok({ type: "answer", text: closed(basic.text), product_ids: basic.items.slice(0, 3).map((p) => p.id), photos: photos(basic.items) });
+  // A busy AI is not a question for the owner.
+  if (busy) return ok({ type: "info", text: closed("Sorry, I am a little busy right now. Please send that again in a moment.") });
   return askOwner(message, null, null);
 }
 
+// Used when the first model is overloaded or unavailable.
+const BACKUP_MODEL = "gemini-3.1-flash-lite";
+
 export async function gemini(key: string, model: string, system: string, user: string): Promise<any> {
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key }, signal: AbortSignal.timeout(10000),
-    body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: user }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.7, thinkingConfig: { thinkingLevel: "low" } } }),
-  });
-  if (!res.ok) { console.error("gemini", res.status, (await res.text()).slice(0, 300)); return null; }
-  const data = await res.json();
-  return JSON.parse(data.candidates[0].content.parts[0].text);
+  for (const name of [model, BACKUP_MODEL]) {
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${name}:generateContent`, {
+        method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key }, signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: user }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.7, thinkingConfig: { thinkingLevel: "minimal" } } }),
+      });
+      if (!res.ok) { console.error("gemini", name, res.status, (await res.text()).slice(0, 300)); continue; }
+      return JSON.parse((await res.json()).candidates[0].content.parts[0].text);
+    } catch (e) { console.error("gemini", name, String(e)); }
+  }
+  return null;
 }
 
 export function geminiWriter(getKey: (shopId: string) => Promise<string | null>, model: string): Writer {
@@ -216,9 +231,10 @@ export function geminiWriter(getKey: (shopId: string) => Promise<string | null>,
     try {
       const key = await getKey(shopId);
       const started = Date.now();
-      const out = key ? await gemini(key, model, system, user) : null;
+      if (!key) return null;
+      const out = await gemini(key, model, system, user);
       console.log("gemini ms", Date.now() - started, "prompt chars", system.length);
-      return out && typeof out.reply === "string" ? { reply: out.reply.trim(), ask_owner: out.ask_owner === true, topic: String(out.topic ?? ""), items: Array.isArray(out.items) ? out.items.filter(Number.isInteger) : [], bill: Array.isArray(out.bill) ? out.bill : [] } : null;
-    } catch (e) { console.error(e); return null; }
+      return out && typeof out.reply === "string" ? { reply: out.reply.trim(), ask_owner: out.ask_owner === true, topic: String(out.topic ?? ""), items: Array.isArray(out.items) ? out.items.filter(Number.isInteger) : [], bill: Array.isArray(out.bill) ? out.bill : [] } : "busy";
+    } catch (e) { console.error(e); return "busy"; }
   };
 }

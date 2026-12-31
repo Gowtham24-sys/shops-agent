@@ -31,12 +31,20 @@ Deno.serve(async (req) => {
     if (!key || !allowed || !text) return reply({ commands: [], ai: false });
     const { data: items } = await db.from("products").select("id,name,size,brand,price,in_stock").eq("shop_id", shop.id).order("name").limit(1000);
     const model = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key }, signal: AbortSignal.timeout(12000),
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: SYSTEM }] }, contents: [{ role: "user", parts: [{ text: `LIST:\n${(items ?? []).map((p, i) => `${i}. ${p.name} ${p.size}${p.brand ? ` (${p.brand})` : ""} ${p.price === null ? "no price" : `₹${p.price}`}${p.in_stock ? "" : " finished"}`).join("\n")}\n\nEARLIER:\n${earlier || "(none)"}\n\nOWNER SAID: ${JSON.stringify(text)}` }] }], generationConfig: { responseMimeType: "application/json", thinkingConfig: { thinkingLevel: "low" } } }),
-    });
-    if (!res.ok) { console.error("gemini", res.status, (await res.text()).slice(0, 300)); return reply({ commands: [], ai: false }); }
-    const out = JSON.parse((await res.json()).candidates[0].content.parts[0].text);
+    const request = JSON.stringify({ systemInstruction: { parts: [{ text: SYSTEM }] }, contents: [{ role: "user", parts: [{ text: `LIST:\n${(items ?? []).map((p, i) => `${i}. ${p.name} ${p.size}${p.brand ? ` (${p.brand})` : ""} ${p.price === null ? "no price" : `₹${p.price}`}${p.in_stock ? "" : " finished"}`).join("\n")}\n\nEARLIER:\n${earlier || "(none)"}\n\nOWNER SAID: ${JSON.stringify(text)}` }] }], generationConfig: { responseMimeType: "application/json", thinkingConfig: { thinkingLevel: "minimal" } } });
+    // Second model is the backup when the first is overloaded.
+    let out: any = null;
+    for (const name of [model, "gemini-3.1-flash-lite"]) {
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${name}:generateContent`, {
+          method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key }, signal: AbortSignal.timeout(8000), body: request,
+        });
+        if (!res.ok) { console.error("gemini", name, res.status, (await res.text()).slice(0, 300)); continue; }
+        out = JSON.parse((await res.json()).candidates[0].content.parts[0].text);
+        break;
+      } catch (e) { console.error("gemini", name, String(e)); }
+    }
+    if (!out) return reply({ commands: [], ai: false });
     const commands = (Array.isArray(out.commands) ? out.commands.slice(0, 20) : []).map((c: any) => ({ ...c, ids: (Array.isArray(c.items) ? c.items : []).flatMap((i: number) => items?.[i] ? [items[i].id] : []) }));
     return reply({ commands, reply: String(out.reply ?? "").slice(0, 600), ai: true });
   } catch (e) {

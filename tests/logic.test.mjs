@@ -86,3 +86,8 @@ test("retrieval tolerates spelling and spacing mistakes", () => {
   assert.equal(retrieve(items, "goldwinner")[0], 4);
   assert.ok(retrieve(items, "basmathi rice").includes(2));
 });
+test("a busy AI does not send the message to the owner", async () => {
+  const r = await ask("you bloody AI, taking jobs", async () => "busy");
+  assert.equal(r.type, "info"); assert.equal(r.qs.length, 0); assert.match(r.text, /busy/);
+  assert.match((await ask("sugar price", async () => "busy")).text, /₹45/);
+});
