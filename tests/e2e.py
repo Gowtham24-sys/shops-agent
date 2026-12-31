@@ -65,8 +65,6 @@ with sync_playwright() as p:
     o.get_by_label("Shop photo").set_input_files("/tmp/owner_basic.png")
     o.get_by_role("button", name="Save photo").click()
     expect(o.get_by_role("img", name="Your shop")).to_be_visible()
-    o.get_by_role("button", name="Remove photo").click()
-    expect(o.get_by_role("img", name="Your shop")).to_have_count(0)
     tab("Home")
 
     c = new(); c.goto(U + "/shop.html?s=demo")
@@ -88,7 +86,12 @@ with sync_playwright() as p:
     # customer home: list of shops, moving picture without a photo, price search within 5 km
     c.get_by_role("link", name="All shops").click()
     expect(c.get_by_text("All shops (1)")).to_be_visible()
-    expect(c.locator("svg.scene")).to_be_visible()
+    expect(c.get_by_role("img", name="Sri Ram Grocery")).to_be_visible()
+    o.get_by_role("button", name="Shop", exact=True).click()
+    o.get_by_role("button", name="Remove photo").click()
+    expect(o.get_by_role("img", name="Your shop")).to_have_count(0)
+    c.reload(); expect(c.locator("svg.scene")).to_be_visible()
+    c.get_by_role("button", name="Install").click()
     expect(c.get_by_text("Chat with all shops")).to_be_visible()
     expect(c.get_by_text("m away").first).to_be_visible()
     c.screenshot(path="/tmp/shops.png")
@@ -102,5 +105,9 @@ with sync_playwright() as p:
     expect(c.get_by_text("No shop within 5 km")).to_be_visible()
     c.get_by_label("Search item").fill(""); c.locator("a.shop").click()
     expect(c.get_by_placeholder("Ask about price or stock…")).to_be_visible()
+    # the one-click test page: public and owner checks run, photo setting is put back
+    t = new(); t.goto(U + "/test.html"); t.get_by_role("button", name="Run all tests").click()
+    expect(t.locator("#summary")).to_contain_text("passed", timeout=30000)
+    print(t.locator("#summary").inner_text(), [x.split("\n")[0] for x in t.locator(".card.warn").all_inner_texts()])
     assert not errors, errors
     print("PASS: whole flow, no page errors"); b.close()

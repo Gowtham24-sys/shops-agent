@@ -1,37 +1,111 @@
-// One-tap check of the live AI, run by the signed-in owner. It changes no items or prices.
+// One-click test of the live app. Items and prices are not changed; a test shop photo is added and then removed.
+// Add a check here for every new feature.
 (async () => {
   const app = document.getElementById("app");
   const sb = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY);
   const { data: { session } } = await sb.auth.getSession();
   const shop = session && (await sb.from("shops").select("*").maybeSingle()).data;
-  if (!shop) return app.replaceChildren(h("main", {}, h("div", { class: "card" }, h("p", {}, "Sign in as the shop owner first, then open this page again."), h("a", { class: "button", href: "./" }, "Sign in"))));
 
-  const out = h("div", {});
-  const show = (title, answer, started) => out.append(h("div", { class: "card" }, h("p", {}, h("b", {}, title)), h("p", { class: "answer" }, answer), h("p", { class: "mute" }, `${((Date.now() - started) / 1000).toFixed(1)} seconds`)));
+  const out = h("div"), summary = h("h2", { id: "summary" });
+  let passed, failed;
+  const show = (ok, title, detail, started) => {
+    ok ? passed++ : failed++;
+    out.append(h("div", { class: "card" + (ok ? "" : " warn") }, h("p", {}, h("b", {}, `${ok ? "✅ PASS" : "❌ FAIL"} · ${title}`)),
+      h("p", { class: "answer" }, detail), h("p", { class: "mute" }, `${((Date.now() - started) / 1000).toFixed(1)} seconds`)));
+  };
+  // Runs one check. It returns what to show, or throws to fail.
+  const check = async (title, run) => {
+    const started = Date.now();
+    try { show(true, title, await run(), started); } catch (e) { show(false, title, e.message || String(e), started); }
+  };
+  const need = (ok, why) => { if (!ok) throw new Error(why); };
+  const api = async (body) => {
+    const r = await fetch(CONFIG.SUPABASE_URL + "/functions/v1/chat", { method: "POST", headers: { "content-type": "application/json", apikey: CONFIG.SUPABASE_KEY }, body: JSON.stringify(body) });
+    need(r.ok, "Server error " + r.status);
+    return r.json();
+  };
+  const listed = async () => (await api({ action: "shops" })).shops;
 
-  async function customer() {
+  async function publicChecks() {
+    await check("Customer pages and app icons load", async () => {
+      for (const file of ["shops.html", "shop.html", "shops-manifest.json", "icon-192.png", "icon-512.png"]) need((await fetch(file)).ok, file + " is missing");
+      return "All files are there.";
+    });
+    await check("List of all shops", async () => {
+      const shops = await listed();
+      need(shops.length, "No shop is in the list. Finish the basic pack setup.");
+      need(!shop || shops.some((s) => s.slug === shop.slug), "Your shop is not in the list.");
+      return shops.map((s) => `${s.name}${s.closed ? " (closed now)" : ""}`).join("\n");
+    });
+    for (const q of ["sugar", "suger"]) await check(`Lowest price search: "${q}"`, async () => {
+      const { results } = await api({ action: "search", q });
+      need(results.length, "No price found.");
+      return results.slice(0, 4).map((r) => `${r.item}: ₹${r.price}`).join("\n") + `\n${results.length} prices found`;
+    });
+  }
+
+  async function photoCheck() {
+    await check("Shop photo: add, show in list, remove", async () => {
+      const canvas = h("canvas", { width: 40, height: 30 });
+      canvas.getContext("2d").fillRect(0, 0, 20, 30);
+      const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg"));
+      const path = `${shop.id}/${crypto.randomUUID()}.jpg`, bucket = sb.storage.from("item-photos");
+      const save = async (photo) => { const { error } = await sb.from("shops").update({ photo }).eq("id", shop.id); need(!error, error?.message); };
+      const up = await bucket.upload(path, blob, { contentType: "image/jpeg" });
+      need(!up.error, "Upload failed: " + up.error?.message);
+      try {
+        need((await fetch(photoUrl(path))).ok, "The photo cannot be opened.");
+        await save(path);
+        need((await listed()).find((s) => s.slug === shop.slug)?.photo === path, "The photo is not in the list of shops.");
+      } finally {
+        await save(shop.photo || null);
+        await bucket.remove([path]);
+      }
+      return "Works. Your old photo setting is back.";
+    });
+  }
+
+  async function customerChecks() {
     const token = crypto.randomUUID(), history = [];
     for (const message of ["ok i will buy 2kg suger and 1ltr goldwinner oil, total?", "i give 500, how much back?", "what do i need for sambar?", "you bloody AI, taking jobs"]) {
-      const started = Date.now();
-      let text;
-      try {
-        const r = await fetch(CONFIG.SUPABASE_URL + "/functions/v1/chat", { method: "POST", headers: { "content-type": "application/json", apikey: CONFIG.SUPABASE_KEY }, body: JSON.stringify({ slug: shop.slug, token, action: "ask", message, history }) });
-        const body = await r.json();
-        text = r.ok ? body.text + (body.type === "waiting" ? "\n[sent to owner]" : "") : "ERROR " + r.status;
-      } catch { text = "ERROR: no connection"; }
-      history.push({ me: true, text: message }, { me: false, text });
-      show("Customer: " + message, text, started);
+      await check("Customer chat: " + message, async () => {
+        const body = await api({ slug: shop.slug, token, action: "ask", message, history });
+        const text = body.text + (body.type === "waiting" ? "\n[sent to owner]" : "");
+        history.push({ me: true, text: message }, { me: false, text });
+        need(!/a little busy/.test(text), text);
+        return text;
+      });
     }
   }
-  async function owner() {
+  async function ownerChecks() {
     const items = (await sb.from("products").select("id,name,size").eq("shop_id", shop.id)).data || [];
     for (const text of ["goldwiner oil make it 198", "suger finised"]) {
-      const started = Date.now();
-      const { data, error } = await sb.functions.invoke("owner-ai", { body: { text } });
-      const understood = (data?.commands || []).map((c) => `${c.op} ${c.price ?? ""} → ` + (items.filter((p) => c.ids?.includes(p.id)).map((p) => `${p.name} ${p.size}`).join(" / ") || c.query));
-      show("Owner: " + text, error ? "ERROR: could not reach the AI" : data?.ai === false ? "ERROR: AI did not answer" : [...understood, data?.reply].filter(Boolean).join("\n") || "Nothing understood", started);
+      await check("Owner chat: " + text, async () => {
+        const { data, error } = await sb.functions.invoke("owner-ai", { body: { text } });
+        need(!error, "Could not reach the AI.");
+        need(data?.ai !== false, "The AI did not answer.");
+        const understood = (data?.commands || []).map((c) => `${c.op} ${c.price ?? ""} → ` + (items.filter((p) => c.ids?.includes(p.id)).map((p) => `${p.name} ${p.size}`).join(" / ") || c.query));
+        const answer = [...understood, data?.reply].filter(Boolean).join("\n");
+        need(answer, "Nothing understood.");
+        return answer;
+      });
     }
   }
-  const button = h("button", { class: "wide", onclick: async () => { button.disabled = true; button.textContent = "Testing…"; out.replaceChildren(); await customer(); await owner(); button.textContent = "Run again"; button.disabled = false; } }, "Run test");
-  app.replaceChildren(h("header", {}, h("b", {}, shop.name, h("small", {}, "Self-test"))), h("main", {}, h("p", {}, "Takes about a minute. Your items and prices are not changed. A test question may appear in your questions list."), button, out));
+
+  const button = h("button", { class: "wide", onclick: async () => {
+    button.disabled = true; button.textContent = "Testing… wait about a minute";
+    out.replaceChildren(); summary.textContent = ""; passed = failed = 0;
+    await publicChecks();
+    if (shop) { await photoCheck(); await customerChecks(); await ownerChecks(); }
+    summary.textContent = `${passed} passed, ${failed} failed`;
+    button.textContent = "Run again"; button.disabled = false;
+  } }, "Run all tests");
+
+  app.replaceChildren(h("header", {}, h("b", {}, "NearShop", h("small", {}, "One-click test"))), h("main", {},
+    !shop && h("div", { class: "card warn" }, h("p", {}, "You are not signed in, so only customer pages are tested. For all tests, sign in as owner and open this page again."), h("a", { class: "button", href: "./" }, "Sign in")),
+    h("p", {}, "Your items and prices are not changed. A test question may appear in your questions list."), button, summary, out,
+    h("div", { class: "card" }, h("h2", {}, "Check these 3 by hand"),
+      h("p", {}, "1. On the shops page, tap “Show shops near me”. The distance should show."),
+      h("p", {}, "2. In a shop chat, tap Install. Open the app from your home screen: the shop list should open."),
+      h("p", {}, "3. On the owner page, tap the mic and say a price."))));
 })();
