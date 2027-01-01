@@ -46,8 +46,22 @@
       need((await fetch("shop.html")).headers.get("content-security-policy"), "Missing.");
       return "On.";
     });
+    await check("Price list, Directions and voice call", async () => {
+      const slug = (shop || (await listed())[0]).slug;
+      const info = await api({ slug, action: "info" }), prices = await api({ slug, action: "prices" });
+      need(prices.items.length, "The price list is empty.");
+      need(info.lat != null, "The shop has no location, so there is no Directions button.");
+      need((window.SpeechRecognition || window.webkitSpeechRecognition) && window.speechSynthesis, "This browser cannot do voice calls. Use Chrome.");
+      return `${prices.items.length} items. This phone can do voice calls.`;
+    });
+    await check("Notifications: server is ready", async () => {
+      need((await pushCall({ action: "key" })).key?.length > 80, "No key.");
+      need(await pushCall({ action: "offer", text: "x" }).then(() => false, () => true), "Someone without a login could send offers.");
+      need((await fetch("sw.js")).ok, "sw.js is missing.");
+      return "Ready. Offers need the owner login.";
+    });
     const history = [];
-    for (const message of session ? ["hi how are you", "low price sugar", "suger rate which shop is best?", "what do i need for tea, and where is it cheap?"] : []) {
+    for (const message of session ? ["hi how are you", "low price sugar", "suger rate which shop is best?", "lowest price of rice, list them", "i want sugar, sunflower oil and toor dal. which shop is cheapest in total?"] : []) {
       await check("Main assistant: " + message, async () => {
         const r = await api({ action: "main", message, history, near: null });
         history.push({ me: true, text: message }, { me: false, text: r.text });
@@ -56,6 +70,7 @@
         const cheap = r.offers.filter((o) => /sugar/i.test(o.item));
         need(!/low price/.test(message) || (cheap.length <= 3 && cheap.every((o, i) => !i || cheap[i - 1].price <= o.price)), "More than 3 prices, or the cheapest is not first.");
         const names = new Map((await listed()).map((s) => [s.slug, s.name]));
+        need(!/rice/.test(message) || r.text.trim().split("\n").length > 1, "Prices are not one per line.\n" + r.text);
         return [r.text, ...r.offers.slice(0, 5).map((o) => `₹${o.price} · ${o.item} · ${names.get(o.slug)}`)].join("\n");
       });
     }
@@ -134,8 +149,11 @@
   app.replaceChildren(h("header", {}, h("b", {}, "NearShop", h("small", {}, "One-click test"))), h("main", {},
     !shop && h("div", { class: "card warn" }, h("p", {}, "You are not signed in, so only customer pages are tested. For all tests, sign in as owner and open this page again."), h("a", { class: "button", href: "./" }, "Sign in")),
     h("p", {}, "Your items and prices are not changed. A test question may appear in your questions list."), button, summary, out,
-    h("div", { class: "card" }, h("h2", {}, "Check these 3 by hand"),
+    h("div", { class: "card" }, h("h2", {}, "Check these by hand"),
+      h("p", {}, "0. In your shop chat, tap 📞. The AI should greet you aloud; ask for a price and listen."),
       h("p", {}, "1. On the shops page, tap “Show shops near me”. The map should show; try Maximise and the distance list."),
       h("p", {}, "2. In a shop chat, tap Install. Open the app from your home screen: the shop list should open."),
-      h("p", {}, "3. On the owner page, tap the mic and say a price."))));
+      h("p", {}, "3. On the owner page, tap the mic and say a price."),
+      h("p", {}, "4. On the owner page, turn on notifications and tap “Send a test notification”."),
+      h("p", {}, "5. On another phone, star your shop and turn on notifications; then send an offer as owner."))));
 })();

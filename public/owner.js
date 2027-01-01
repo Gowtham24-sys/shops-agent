@@ -14,7 +14,13 @@
   const header = (title, sub, ...right) => h("header", {}, h("b", {}, title, h("small", {}, sub)), ...right);
 
   const load = async () => { products = must(await sb.from("products").select("*").eq("shop_id", shop.id).order("name")); };
-  const update = async (id, change) => { must(await sb.from("products").update(change).eq("id", id)); await load(); };
+  const ownerPush = async (body) => pushCall(body, (await sb.auth.getSession()).data.session?.access_token);
+  const update = async (id, change) => {
+    const before = products.find((p) => p.id === id)?.price;
+    must(await sb.from("products").update(change).eq("id", id)); await load();
+    // A lower price is told to the customers who made this shop a favourite.
+    if (change.price != null && before != null && change.price < Number(before)) ownerPush({ action: "drop", product_id: id }).catch(() => { });
+  };
   const saveShop = async (change) => { must(await sb.from("shops").update(change).eq("id", shop.id)); Object.assign(shop, change); toast("Saved"); };
   const addItem = async (item) => { must(await sb.from("products").insert({ shop_id: shop.id, aliases: [], ...item })); await load(); };
   const label = (p) => `${p.name} ${p.size}`.trim();
@@ -129,17 +135,44 @@
     const asked = h("div", {});
     const confirmed = products.length ? Math.max(...products.map((p) => Date.parse(p.updated_at))) : 0;
     const hasKey = must(await sb.rpc("has_own_key"));
-    main.append(
+    // append() would print "false" for a hidden card, so those are left out.
+    main.append(...[
       card("", h("label", { class: "switch" }, h("input", { type: "checkbox", id: "open", checked: !shop.is_closed, onchange: (e) => saveShop({ is_closed: !e.target.checked }) }), "Shop is open")),
       !hasKey && Date.now() - Date.parse(shop.created_at) > 2 * 86400000 && h("div", { class: "card warn" }, "Add your own AI key in the Shop tab to get your own AI limit."),
       card("Update by talking", chatBox, h("form", { class: "say", onsubmit: (e) => { e.preventDefault(); send(); } }, input, h("button", {}, "Send"), mic(command)),
         btn("Set manually", () => { tab = "items"; view = "mine"; return render(); }, "alt wide")),
       card("Customer questions", qbox),
+      await alertsCard(),
+      offerCard(),
       products.length > 0 && card("Prices still correct?", h("p", { class: "mute" }, "Last update: " + new Date(confirmed).toLocaleDateString("en-GB", { day: "numeric", month: "short" })),
         btn("Yes, all same today", async () => { must(await sb.rpc("confirm_prices")); await load(); toast("Customers now see today's date"); })),
-      card("Customers asked for", asked));
+      card("Customers asked for", asked)].filter(Boolean));
     const refresh = () => questionList(qbox, asked).catch(() => { });
     await refresh(); timer = setInterval(refresh, window.POLL_MS || 5000);
+  }
+
+  async function alertsCard() {
+    const on = async () => { const s = await pushSubscription().catch(() => null); return s && Notification.permission === "granted" ? s : null; };
+    const token = async () => (await sb.auth.getSession()).data.session?.access_token;
+    const current = await on();
+    // Keep this phone linked to the shop.
+    if (current) ownerPush({ action: "subscribe", sub: current.toJSON(), owner: true }).catch(() => { });
+    return card("Notifications", h("p", { class: "mute" }, "Get told on this phone when a customer asks something, even if the app is closed."),
+      current ? h("p", { class: "open" }, "🔔 On for this phone") : btn("🔔 Turn on notifications", async () => { if (await pushOn({ owner: true, token: await token() })) await render(); }),
+      current && btn("Send a test notification", async () => {
+        try { const r = await ownerPush({ action: "test", endpoint: current.endpoint }); toast(r.status >= 200 && r.status < 300 ? "Sent. Look at your notifications." : "Not sent (code " + r.status + ")"); }
+        catch (e) { toast("Not sent: " + e.message); }
+      }, "alt"));
+  }
+  function offerCard() {
+    const text = field({ placeholder: "e.g. Diwali offer: sunflower oil ₹10 less today", maxlength: 200 });
+    return card("Send an offer to customers", h("p", { class: "mute" }, "Goes to customers who made your shop a favourite. Up to 3 a day."),
+      h("div", { class: "say" }, text, mic((v) => { text.value = v; })),
+      btn("Send offer", async () => {
+        if (!text.value.trim()) return toast("Type your offer first");
+        try { const r = await ownerPush({ action: "offer", text: text.value }); text.value = ""; toast(r.sent ? `Sent to ${r.sent} phone${r.sent > 1 ? "s" : ""}` : "Saved. Customers see it in the app."); }
+        catch (e) { toast(e.message); }
+      }));
   }
 
   let waiting = null;
@@ -169,6 +202,7 @@
             else await addItem({ name: name.value.trim(), category: categoryOf(name.value), size: "", price: Number(price.value) });
           }
           must(await sb.from("questions").update({ answer: reply.value.trim() }).eq("id", q.id));
+          ownerPush({ action: "answered", question_id: q.id }).catch(() => { });
           toast("Reply sent"); await questionList(box, asked);
         })));
     }
@@ -362,7 +396,7 @@
           shop = null; chatLog = []; tab = "home"; await route();
         }, "danger")),
       await keyCard(),
-      btn("Sign out", async () => { await sb.auth.signOut(); shop = null; chatLog = []; await route(); }, "alt wide"));
+      btn("Sign out", async () => { const s = await pushSubscription().catch(() => null); if (s) await pushCall({ action: "ownerOff", endpoint: s.endpoint }).catch(() => { }); await sb.auth.signOut(); shop = null; chatLog = []; await route(); }, "alt wide"));
   }
 
   // ---------- income and expense ----------

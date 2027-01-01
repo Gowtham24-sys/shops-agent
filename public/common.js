@@ -108,3 +108,110 @@ window.parseMoney = (text) => text.toLowerCase().replace(/(\d),(?=\d{2,3}\b)/g, 
   const note = raw.replace(found[0], " ").replace(/₹|\b(rs|rupees|today|yesterday|for|of|is|was)\b/g, " ").replace(/\s+/g, " ").trim().slice(0, 100);
   return [{ kind: out === income ? null : out ? "expense" : "income", amount: Number(found[0]), note }];
 }).filter((e) => e.amount > 0 && e.amount <= 10000000);
+
+// A mic button that puts what was said into a chat box and sends it.
+window.micButton = (onText) => h("button", { type: "button", class: "mic", "aria-label": "Speak", onclick: (e) => {
+  const b = e.currentTarget;
+  if (!listen(onText, (on) => b.classList.toggle("on", on))) alert("Voice is not supported in this browser. Use Chrome.");
+} }, "🎤");
+
+// Kept on this phone: favourite shops, and questions waiting for an owner's answer.
+const stored = (key) => { try { return JSON.parse(remember(key)) || []; } catch { return []; } };
+window.favs = () => stored("favs");
+window.toggleFav = (slug) => {
+  const now = favs().includes(slug) ? favs().filter((s) => s !== slug) : [...favs(), slug];
+  remember("favs", JSON.stringify(now));
+  pushSync({ follows: now });
+  return now.includes(slug);
+};
+window.myQuestions = () => stored("myq");
+window.saveQuestion = (q) => remember("myq", JSON.stringify([q, ...myQuestions().filter((x) => x.id !== q.id)].slice(0, 20)));
+
+// ---------- notifications ----------
+window.pushCall = async (body, token) => {
+  const r = await fetch(CONFIG.SUPABASE_URL + "/functions/v1/push", { method: "POST", headers: { "content-type": "application/json", apikey: CONFIG.SUPABASE_KEY, ...(token && { authorization: "Bearer " + token }) }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || "Error " + r.status);
+  return data;
+};
+const canPush = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const chatsToWatch = () => myQuestions().filter((q) => !q.answer).map((q) => ({ slug: q.slug, token: q.token }));
+window.pushSubscription = async () => canPush() ? (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription() ?? null : null;
+/** Asks permission and registers this phone. extra: { owner, token } for a shop owner. Returns true when on. */
+window.pushOn = async ({ token, ...extra } = {}) => {
+  if (!canPush()) { alert("This browser cannot show notifications. On iPhone, first add the app to your home screen, then open it there."); return false; }
+  if (await Notification.requestPermission() !== "granted") { alert("Notifications are blocked. Allow them for this site in your browser settings."); return false; }
+  try {
+    await navigator.serviceWorker.register("sw.js");
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const { key } = await pushCall({ action: "key" });
+      const raw = Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+    }
+    await pushCall({ action: "subscribe", sub: sub.toJSON(), follows: favs(), chats: chatsToWatch(), ...extra }, token);
+    return true;
+  } catch (e) { alert("Could not turn on notifications. " + e.message); return false; }
+};
+/** Quietly tells the server about new favourites or questions, if this phone already has notifications on. */
+window.pushSync = async (extra = {}) => {
+  try {
+    const sub = await pushSubscription();
+    if (sub && Notification.permission === "granted") await pushCall({ action: "subscribe", sub: sub.toJSON(), chats: chatsToWatch(), ...extra });
+  } catch { }
+};
+
+// A "phone call" with the shop's AI, inside the page: it speaks, then listens, then answers. No real phone call.
+// ask(text) sends the customer's words to the chat and resolves to the reply.
+window.voiceCall = (name, ask) => {
+  const R = window.SpeechRecognition || window.webkitSpeechRecognition, voice = window.speechSynthesis;
+  if (!R || !voice) { alert("Voice calls are not supported in this browser. Please use Chrome."); return null; }
+  let live = true, rec = null, quiet = 0, turn = 0;
+  const state = h("p", { class: "callstate", role: "status" }), heard = h("p", { class: "heard" });
+  const talk = h("button", { type: "button", class: "alt", onclick: () => { quiet = 0; voice.cancel(); listenNow(); } }, "🎤 Tap to speak");
+  const box = h("div", { class: "full call", role: "dialog", "aria-label": "Voice call" },
+    h("div", { class: "ring" }, "🤖"), h("h1", {}, name), state, heard, talk,
+    h("button", { type: "button", class: "danger", onclick: () => end() }, "📵 End call"));
+  const show = (text, ringing) => { state.textContent = text; box.classList.toggle("talking", !!ringing); };
+  const stopRec = () => { if (!rec) return; const r = rec; rec = null; r.onresult = r.onend = r.onerror = null; r.abort?.(); };
+  // Speaks, then hands the turn back to the customer.
+  function say(text) {
+    if (!live) return;
+    stopRec();
+    const mine = ++turn;
+    const words = text.replace(/₹\s?([\d,.]+)/g, "$1 rupees").replace(/[\p{Extended_Pictographic}*_#]/gu, "").replace(/^\s*\d+\.\s/gm, "").replace(/\s-\s/g, ", ");
+    const u = new SpeechSynthesisUtterance(words);
+    u.lang = "en-IN";
+    let timer;
+    const done = () => { clearTimeout(timer); if (live && mine === turn) listenNow(); };
+    u.onend = u.onerror = done;
+    // Some phones never say that speaking has ended.
+    timer = setTimeout(done, 4000 + words.length * 110);
+    show("Speaking…", true); heard.textContent = text;
+    voice.cancel(); voice.speak(u);
+  }
+  function listenNow() {
+    if (!live) return;
+    stopRec(); turn++;
+    const r = rec = new R();
+    let got = "";
+    r.lang = "en-IN";
+    r.onresult = (e) => { got = e.results[0][0].transcript; };
+    r.onerror = (e) => { if (e.error === "not-allowed") { quiet = 9; show("Allow the microphone, then tap to speak."); } };
+    r.onend = async () => {
+      if (!live || rec !== r) return;
+      rec = null;
+      if (!got) { if (++quiet < 3) return listenNow(); return quiet < 9 ? show("I did not hear you. Tap to speak.") : undefined; }
+      quiet = 0; show("Thinking…"); heard.textContent = "You: " + got;
+      const mine = turn, reply = await ask(got);
+      if (live && mine === turn) say(reply || "Sorry, please say that again.");
+    };
+    show("Listening… speak now", true);
+    try { r.start(); } catch { show("Tap to speak."); }
+  }
+  function end() { live = false; stopRec(); voice.cancel(); box.remove(); }
+  document.body.append(box);
+  say(`Hello! This is the AI assistant of ${name}. How can I help you?`);
+  return { say, end };
+};

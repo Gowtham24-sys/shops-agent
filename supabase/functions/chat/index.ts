@@ -20,7 +20,7 @@ const listItems: Store["listItems"] = async (ids) => {
 const store: Store = {
   listShops: async () => must(await db.from("shops").select("id,slug,name,lat,lng,photo,blocked,tone,open_time,close_time,is_closed,phone,delivery,payment").eq("basic_done", true).eq("blocked", false).eq("hidden", false).order("name").limit(500))!,
   listItems,
-  shopBySlug: async (slug) => must(await db.from("shops").select("id,name,blocked,tone,open_time,close_time,is_closed,phone,delivery,payment").eq("slug", slug).maybeSingle()),
+  shopBySlug: async (slug) => must(await db.from("shops").select("id,name,lat,lng,blocked,tone,open_time,close_time,is_closed,phone,delivery,payment").eq("slug", slug).maybeSingle()),
   products: async (id) => must(await db.from("products").select("id,name,category,size,price,in_stock,offer,push,aliases,updated_at,brand,mrp,photo").eq("shop_id", id).order("name"))!,
   questionCounts: async (id, token) => {
     const since = new Date(Date.now() - 86400000).toISOString();
@@ -29,7 +29,12 @@ const store: Store = {
     if (open.error || today.error) throw open.error ?? today.error;
     return { open: open.count ?? 0, today: today.count ?? 0 };
   },
-  addQuestion: async (q) => must(await db.from("questions").insert(q).select("id").single())!.id,
+  addQuestion: async (q) => {
+    const id = must(await db.from("questions").insert(q).select("id").single())!.id;
+    // Tell the owner's phone. A failed notification must not fail the customer's question.
+    await fetch(Deno.env.get("SUPABASE_URL")! + "/functions/v1/push", { method: "POST", signal: AbortSignal.timeout(4000), headers: { "content-type": "application/json", authorization: "Bearer " + Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") }, body: JSON.stringify({ action: "asked", question_id: id }) }).catch((e) => console.error("notify", String(e)));
+    return id;
+  },
   questions: async (id, token) => must(await db.from("questions").select("id,answer,created_at").eq("shop_id", id).eq("chat_token", token).order("created_at").limit(20))!,
 };
 

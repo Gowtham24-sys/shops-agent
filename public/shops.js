@@ -109,13 +109,38 @@
   }
 
   function drawShops() {
-    const sorted = [...shops].sort((a, b) => (km(a) ?? 1e9) - (km(b) ?? 1e9) || a.name.localeCompare(b.name));
-    list.replaceChildren(h("h2", {}, `All shops (${shops.length})`), ...sorted.map((s) => h("a", { class: "card shop", href: chat(s.slug) },
+    const mine = favs();
+    // Favourites first, then the nearest.
+    const sorted = [...shops].sort((a, b) => mine.includes(b.slug) - mine.includes(a.slug) || (km(a) ?? 1e9) - (km(b) ?? 1e9) || a.name.localeCompare(b.name));
+    list.replaceChildren(h("h2", {}, `All shops (${shops.length})`), ...sorted.map((s) => h("div", { class: "shopwrap" }, h("button", { type: "button", class: "star", "aria-label": "Favourite " + s.name, "aria-pressed": mine.includes(s.slug), onclick: () => { toggleFav(s.slug); drawShops(); drawNews(); } }, mine.includes(s.slug) ? "★" : "☆"), h("a", { class: "card shop", href: chat(s.slug) },
       picture(s), h("h2", {}, s.name),
       h("p", {}, h("span", { class: s.closed ? "shut" : "open" }, s.closed ? "Closed" : "Open"), km(s) == null ? "" : " · " + far(km(s))),
-      h("p", { class: "mute" }, "Tap to chat"))));
+      h("p", { class: "mute" }, "Tap to chat")))));
     if (!shops.length) list.append(h("p", { class: "mute" }, "No shops have joined yet."));
   }
+
+  // Owner replies to my questions, and offers from my favourite shops.
+  const news = h("div");
+  async function drawNews() {
+    const asked = myQuestions();
+    await Promise.all(asked.filter((q) => !q.answer).map(async (q) => {
+      try {
+        const got = (await api({ action: "poll", slug: q.slug, token: q.token })).replies.find((r) => r.id === q.id);
+        if (got?.answer) saveQuestion({ ...q, answer: got.answer });
+      } catch { }
+    }));
+    let offers = [];
+    if (favs().length) try { offers = (await pushCall({ action: "inbox", slugs: favs() })).offers; } catch { }
+    const mine = myQuestions();
+    news.replaceChildren(...[
+      mine.length && h("section", { class: "card" }, h("h2", {}, "My questions"), mine.slice(0, 5).map((q) => h("a", { class: "offer", href: chat(q.slug) },
+        h("span", {}, q.q, h("small", { class: "mute" }, q.shop), h("small", {}, q.answer ? "Owner: " + q.answer : "Waiting for the owner…"))))),
+      offers.length && h("section", { class: "card" }, h("h2", {}, "Offers from your shops"), offers.slice(0, 8).map((o) => h("a", { class: "offer", href: chat(o.slug) },
+        h("span", {}, o.text, h("small", { class: "mute" }, `${o.shop} · ${new Date(o.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`)))))
+    ].filter(Boolean));
+  }
+  const alerts = h("button", { type: "button", class: "alt", onclick: async () => { if (await pushOn()) alerts.textContent = "🔔 Notifications on"; } }, "🔔 Turn on notifications");
+  pushSubscription().then((s) => { if (s && Notification.permission === "granted") { alerts.textContent = "🔔 Notifications on"; pushSync({ follows: favs() }); } }).catch(() => { });
 
   const bubble = (m) => h("div", { class: "msg " + (m.me ? "me" : "") }, m.text, (m.offers || []).map((o) => {
     const shop = shops.find((s) => s.slug === o.slug);
@@ -153,11 +178,11 @@
     h("p", {}, "All shops, lowest prices and chat, from your home screen."), h("button", { type: "button", class: "wide", onclick: () => installApp() }, "Install now"));
   const signOut = h("button", { type: "button", class: "alt", onclick: async () => { await sb.auth.signOut(); sessionStorage.removeItem("main"); location.assign("shops.html"); } }, "Log out");
   app.replaceChildren(...[h("header", {}, h("b", {}, "NearShop", h("small", {}, "AI assistant for shops near you")), signOut),
-    h("main", {}, installCard, h("div", { class: "filters" }, distance, where), map, h("div", { class: "msg" }, "Hi! Ask me for any item and I will find the best price for you."), log, list),
-    h("div", { class: "bar" }, h("form", { onsubmit: (e) => { e.preventDefault(); const m = input.value.trim(); if (m) { input.value = ""; send(m); } } }, input, h("button", {}, "Send")))].filter(Boolean));
+    h("main", {}, installCard, h("div", { class: "filters" }, distance, where, alerts), news, map, h("div", { class: "msg" }, "Hi! Ask me for any item and I will find the best price for you."), log, list),
+    h("div", { class: "bar" }, h("form", { onsubmit: (e) => { e.preventDefault(); const m = input.value.trim(); if (m) { input.value = ""; send(m); } } }, input, micButton(send), h("button", {}, "Send")))].filter(Boolean));
   list.append(h("p", { class: "mute" }, "Loading shops…"));
   try { shops = (await api({ action: "shops" })).shops; } catch { list.replaceChildren(h("p", { class: "err" }, "Could not load the shops. Please try again.")); return; }
-  drawShops();
+  drawShops(); drawNews(); setInterval(drawNews, 60000);
   log.replaceChildren(...chat_log.map(bubble));
   // Ask for location by itself only when it was already allowed.
   navigator.permissions?.query({ name: "geolocation" }).then((s) => s.state === "granted" && locate(true)).catch(() => { });

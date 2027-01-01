@@ -5,8 +5,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { handle } from "../supabase/functions/chat/logic.ts";
 
+import { handlePush } from "../supabase/functions/push/actions.ts";
+
 const root = new URL("../public/", import.meta.url).pathname;
-const db = { shops: [], products: [], questions: [], money_entries: [] };
+const db = { shops: [], products: [], questions: [], money_entries: [], offers: [], subs: [] };
+export const sent = [];
 let n = 0, hasKey = false;
 export const photos = new Map();
 const now = () => new Date().toISOString();
@@ -53,6 +56,14 @@ export const server = http.createServer(async (req, res) => {
   if (url.pathname === "/testdb") return send(res, "application/json", JSON.stringify(query(JSON.parse(raw))));
   if (url.pathname === "/haskey") return send(res, "application/json", JSON.stringify(hasKey));
   if (url.pathname === "/setkey") { hasKey = !JSON.parse(raw).remove; return send(res, "application/json", "{}"); }
+  if (url.pathname === "/functions/v1/push") {
+    const shopOf = (s) => s && { id: s.id, name: s.name, slug: s.slug };
+    const pushStore = { publicKey: async () => "B".repeat(87), ownShop: async () => shopOf(db.shops[0]), shopsBySlug: async (x) => db.shops.filter((s) => x.includes(s.slug)).map(shopOf),
+      question: async (i) => db.questions.find((q) => q.id === i), product: async (i) => db.products.find((p) => p.id === i), chatSubs: async () => [], followerSubs: async () => [], ownerSubs: async () => [],
+      offersSince: async (ids, since) => db.offers.filter((o) => ids.includes(o.shop_id) && o.created_at >= since), addOffer: async (o) => { db.offers.unshift({ ...o, created_at: now() }); }, sub: async () => null };
+    const out = await handlePush(JSON.parse(raw), { userId: req.headers.authorization ? "owner" : null, internal: false }, pushStore, async (s, m) => (sent.push(m), 201));
+    res.writeHead(out.status, { "content-type": "application/json" }); return res.end(JSON.stringify(out.body));
+  }
   if (url.pathname === "/functions/v1/chat") {
     const out = await handle(JSON.parse(raw), store, async () => null);
     res.writeHead(out.status, { "content-type": "application/json" }); return res.end(JSON.stringify(out.body));

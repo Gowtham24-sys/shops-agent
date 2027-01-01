@@ -3,9 +3,10 @@
   const app = document.getElementById("app");
   const uuid = () => crypto.randomUUID();
   let state;
-  try { state = JSON.parse(sessionStorage.getItem("chat:" + slug)); } catch { }
+  // Kept on the phone, so an owner's reply is not lost when the page is closed.
+  try { state = JSON.parse(remember("chat:" + slug)); } catch { }
   state ||= { token: uuid(), log: [], waiting: [] };
-  const save = () => { try { sessionStorage.setItem("chat:" + slug, JSON.stringify(state)); } catch { } };
+  const save = () => remember("chat:" + slug, JSON.stringify({ ...state, log: state.log.slice(-40) }));
   const api = async (body) => {
     const r = await fetch(CONFIG.SUPABASE_URL + "/functions/v1/chat", { method: "POST", headers: { "content-type": "application/json", apikey: CONFIG.SUPABASE_KEY }, body: JSON.stringify({ slug, token: state.token, ...body }) });
     if (!r.ok) throw new Error(r.status);
@@ -14,7 +15,7 @@
   let info;
   try { info = await api({ action: "info" }); } catch { app.replaceChildren(h("main", {}, h("div", { class: "card" }, "Shop not found."))); return; }
 
-  let busy = false, log;
+  let busy = false, log, call;
   const bubble = (m) => h("div", { class: "msg " + (m.me ? "me" : "") }, m.text,
     (m.photos || []).map((path) => h("img", { class: "photo", alt: "Item photo", src: photoUrl(path) })),
     (m.confirm?.length || m.updated) && h("div", { class: "foot" },
@@ -33,8 +34,15 @@
     try {
       const r = await api({ action: "ask", history, ...body });
       typing.remove();
-      if (r.type === "waiting") state.waiting.push(r.question_id);
+      if (r.type === "waiting") {
+        state.waiting.push(r.question_id);
+        saveQuestion({ id: r.question_id, slug, shop: info.name, token: state.token, q: shown === "Confirm with owner" || shown === "Wrong price?" ? `${shown} (${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" })})` : shown, answer: null });
+        pushSync();
+      }
       add({ text: r.text, confirm: r.product_ids, photos: r.photos, updated: r.updated });
+      if (r.type === "waiting") offerAlerts();
+      busy = false;
+      return r.text;
     } catch { typing.remove(); add({ text: "Could not send. Please try again." }); }
     busy = false;
   }
@@ -44,24 +52,55 @@
       const { replies } = await api({ action: "poll" });
       for (const q of replies) {
         if (!state.waiting.includes(q.id)) continue;
-        if (q.answer) { state.waiting = state.waiting.filter((i) => i !== q.id); add({ text: "Shop owner: " + q.answer }); }
+        if (q.answer) { state.waiting = state.waiting.filter((i) => i !== q.id); const kept = myQuestions().find((x) => x.id === q.id); if (kept) saveQuestion({ ...kept, answer: q.answer }); add({ text: "Shop owner: " + q.answer }); call?.say("The shop owner says: " + q.answer); }
         else if (q.expired && !(state.told ||= []).includes(q.id)) { state.told.push(q.id); add({ text: "Not confirmed yet. Please call or visit the shop." }); }
       }
     } catch { }
+  }
+  // Offer a notification for the owner's reply, right when the customer is waiting for one.
+  function offerAlerts() {
+    if (!("Notification" in window) || Notification.permission === "granted") return;
+    const b = h("button", { type: "button", class: "alt", onclick: async () => { if (await pushOn()) b.replaceWith(h("p", { class: "mute" }, "You will get a notification.")); } }, "🔔 Notify me when the owner replies");
+    log.append(b); scrollTo(0, document.body.scrollHeight);
+  }
+  async function priceList() {
+    const search = h("input", { placeholder: "Search items", "aria-label": "Search items" }), list = h("div", {}, h("p", { class: "mute" }, "Loading…"));
+    const panel = h("div", { class: "sheet", role: "dialog", "aria-label": "Price list" },
+      h("div", { class: "sheethead" }, h("b", {}, "Price list"), h("button", { type: "button", class: "alt small", onclick: () => panel.remove() }, "✕ Close")), search, list);
+    document.body.append(panel);
+    let items;
+    try { items = (await api({ action: "prices" })).items; } catch { return list.replaceChildren(h("p", { class: "err" }, "Could not load. Please try again.")); }
+    const draw = () => {
+      const q = search.value.trim().toLowerCase();
+      const hit = items.filter((p) => `${p.name} ${p.brand} ${p.category}`.toLowerCase().includes(q));
+      const groups = [...new Set(hit.map((p) => p.category))].sort();
+      list.replaceChildren(...groups.map((c) => h("section", {}, h("h2", {}, c), hit.filter((p) => p.category === c).sort((a, b) => a.price - b.price).map((p) =>
+        h("div", { class: "entry" }, h("span", {}, `${p.name} ${p.size}`.trim(), h("small", { class: "mute" }, [p.brand, when(p.updated_at)].filter(Boolean).join(" · "))),
+          h("b", { class: p.in_stock ? "" : "shut" }, p.in_stock ? "₹" + p.price : "Out of stock", p.mrp && p.in_stock ? h("small", { class: "mute" }, "MRP ₹" + p.mrp) : null),
+          h("button", { type: "button", class: "alt small", onclick: () => { panel.remove(); send({ report: p.id }, "Wrong price?"); } }, "Wrong price?"))))));
+      if (!hit.length) list.append(h("p", { class: "mute" }, "Nothing found."));
+    };
+    search.addEventListener("input", draw); draw();
   }
   function endChat() {
     state = { token: uuid(), log: [], waiting: [] }; save(); render();
   }
   function render() {
-    const input = h("input", { placeholder: "Ask about price or stock…", maxlength: 500, "aria-label": "Message" });
+    const input = h("input", { placeholder: "Ask price…", maxlength: 500, "aria-label": "Message" });
+    const star = h("button", { type: "button", class: "alt", "aria-label": "Favourite shop", "aria-pressed": favs().includes(slug), onclick: () => { const on = toggleFav(slug); star.textContent = on ? "★" : "☆"; star.setAttribute("aria-pressed", on); } }, favs().includes(slug) ? "★" : "☆");
+    const route = info.lat != null && info.lng != null && `https://www.google.com/maps/dir/?api=1&destination=${info.lat},${info.lng}`;
     log = h("div", { id: "log" }, state.log.map(bubble));
     app.replaceChildren(
       installBanner(),
-      h("header", {}, h("a", { class: "back", href: "shops.html", "aria-label": "All shops" }, "‹ All shops"), h("b", {}, info.name, h("small", {}, "AI assistant")), h("button", { class: "alt", id: "end", onclick: endChat }, "End chat")),
+      h("header", {}, h("a", { class: "back", href: "shops.html", "aria-label": "All shops" }, "‹"), h("b", {}, info.name, h("small", {}, info.hours ? "Open " + info.hours : "AI assistant")), star, h("button", { class: "alt", id: "end", onclick: endChat }, "End chat")),
       h("main", {}, info.closed && h("div", { class: "card warn" }, info.closed),
         h("p", {}, info.items.map((n) => h("button", { class: "alt small", onclick: () => send({ message: n + " price?" }, n + " price?") }, n))),
         log, h("p", { class: "mute" }, h("a", { href: "privacy.html" }, "Privacy"))),
-      h("div", { class: "bar" }, h("form", { onsubmit: (e) => { e.preventDefault(); const m = input.value.trim(); if (m) { input.value = ""; send({ message: m }, m); } } }, input, h("button", {}, "Send"))));
+      h("button", { type: "button", class: "corner", onclick: priceList }, "📋 Price list"),
+      h("div", { class: "bar" }, h("form", { onsubmit: (e) => { e.preventDefault(); const m = input.value.trim(); if (m) { input.value = ""; send({ message: m }, m); } } },
+        h("button", { type: "button", class: "side", "aria-label": "Voice call with the assistant", onclick: () => { call?.end(); call = voiceCall(info.name, (t) => send({ message: t }, t)); } }, "📞"),
+        input, micButton((t) => send({ message: t }, t)), h("button", { "aria-label": "Send" }, "➤"),
+        route && h("a", { class: "side", href: route, target: "_blank", rel: "noopener", "aria-label": "Directions" }, "📍"))));
   }
-  render(); oneConfirm(); backPopup(); setInterval(poll, window.POLL_MS || 4000);
+  render(); oneConfirm(); backPopup(); pushSync(); poll(); setInterval(poll, window.POLL_MS || 4000);
 })();

@@ -97,3 +97,12 @@ reset role; set role authenticated; set test.uid = '00000000-0000-0000-0000-0000
 select public.delete_my_shop();
 reset role;
 select must_be(format('select count(*) from money_entries where shop_id=%L', :'a_shop'),0,'deleting a shop removes its money book');
+
+-- notification tables are for the server only
+set role authenticated;
+select must_fail('select * from push_config','owner cannot read push keys');
+select must_fail('select * from push_subs','owner cannot read subscriptions');
+select must_fail('insert into offers(shop_id,kind,text) values (gen_random_uuid(),''offer'',''x'')','offers only through the server');
+set role anon;
+select must_fail('select * from push_config','anonymous cannot read push keys');
+reset role;

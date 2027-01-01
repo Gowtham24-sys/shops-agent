@@ -139,3 +139,60 @@ test("money words", () => {
   assert.equal(window.parseMoney("700")[0].kind, null);
   assert.deepEqual(window.parseMoney("no numbers"), []);
 });
+
+import nodeCrypto from "node:crypto";
+import { encryptPush, vapidKeys, vapidHeader, allowedEndpoint } from "../supabase/functions/push/webpush.ts";
+import { handlePush } from "../supabase/functions/push/actions.ts";
+
+test("push message can be opened only by the subscribed phone", async () => {
+  const phone = nodeCrypto.createECDH("prime256v1"); phone.generateKeys();
+  const auth = nodeCrypto.randomBytes(16);
+  const sub = { endpoint: "https://fcm.googleapis.com/fcm/send/x", p256dh: phone.getPublicKey("base64url"), auth: auth.toString("base64url") };
+  const body = Buffer.from(await encryptPush(sub, "hello"));
+  const salt = body.subarray(0, 16), len = body[20], server = body.subarray(21, 21 + len), data = body.subarray(21 + len);
+  const hk = (s, k, info, n) => Buffer.from(nodeCrypto.hkdfSync("sha256", k, s, info, n));
+  const ikm = hk(auth, phone.computeSecret(server), Buffer.concat([Buffer.from("WebPush: info\0"), phone.getPublicKey(), server]), 32);
+  const d = nodeCrypto.createDecipheriv("aes-128-gcm", hk(salt, ikm, "Content-Encoding: aes128gcm\0", 16), hk(salt, ikm, "Content-Encoding: nonce\0", 12));
+  d.setAuthTag(data.subarray(-16));
+  const plain = Buffer.concat([d.update(data.subarray(0, -16)), d.final()]);
+  assert.equal(plain.subarray(0, -1).toString(), "hello");
+  assert.equal(plain.at(-1), 2);
+  const keys = await vapidKeys();
+  const [, jwt, k] = (await vapidHeader(sub.endpoint, keys)).match(/t=([^,]+), k=(.+)/);
+  const [h, c, s] = jwt.split("."), raw = Buffer.from(k, "base64url");
+  const pub = nodeCrypto.createPublicKey({ key: { kty: "EC", crv: "P-256", x: raw.subarray(1, 33).toString("base64url"), y: raw.subarray(33).toString("base64url") }, format: "jwk" });
+  assert.ok(nodeCrypto.verify("sha256", Buffer.from(`${h}.${c}`), { key: pub, dsaEncoding: "ieee-p1363" }, Buffer.from(s, "base64url")));
+});
+
+test("only real push services, and only the owner can notify for a shop", async () => {
+  assert.ok(allowedEndpoint("https://web.push.apple.com/abc"));
+  for (const bad of ["http://fcm.googleapis.com/x", "https://evil.com/x", "https://fcm.googleapis.com.evil.com/x", "https://169.254.169.254/"]) assert.ok(!allowedEndpoint(bad), bad);
+  const sent = [], offers = [];
+  const store = {
+    ownShop: async (u) => u === "a" ? { id: "A", name: "Shop A", slug: "a" } : { id: "B", name: "Shop B", slug: "b" },
+    question: async () => ({ shop_id: "A", chat_token: "t", question: "q", answer: "yes" }),
+    product: async () => ({ shop_id: "A", name: "Sugar", size: "1 kg", price: 40 }),
+    chatSubs: async () => [{ endpoint: "c" }], followerSubs: async () => [{ endpoint: "f" }], ownerSubs: async () => [{ endpoint: "o" }], dropSub: async () => {},
+    offersSince: async (ids) => offers.filter((o) => ids.includes(o.shop_id)), addOffer: async (o) => offers.push(o),
+  };
+  const run = (input, userId, internal = false) => handlePush(input, { userId, internal }, store, async (s, m) => (sent.push([s.endpoint, m.body]), 201));
+  for (const action of ["offer", "drop", "answered"]) assert.equal((await run({ action, text: "x", product_id: "p", question_id: "q" }, null)).status, 401, action);
+  assert.equal((await run({ action: "answered", question_id: "q" }, "b")).status, 401);
+  assert.equal((await run({ action: "drop", product_id: "p" }, "b")).status, 400);
+  assert.equal((await run({ action: "asked", question_id: "q" }, "a")).status, 401);
+  assert.equal(sent.length, 0);
+  await run({ action: "asked", question_id: "q" }, null, true);
+  await run({ action: "answered", question_id: "q" }, "a");
+  await run({ action: "drop", product_id: "p" }, "a");
+  await run({ action: "drop", product_id: "p" }, "a");
+  assert.deepEqual(sent, [["o", "q"], ["c", "yes"], ["f", "Sugar 1 kg is now ₹40"]]);
+  for (let i = 0; i < 3; i++) assert.equal((await run({ action: "offer", text: "o" + i }, "a")).status, 200);
+  assert.equal((await run({ action: "offer", text: "more" }, "a")).status, 429);
+});
+
+test("shopping list totals per shop are allowed, made-up totals are not", () => {
+  const rows = [{ name: "Sugar", size: "1 kg", price: 40, in_stock: true, shop_id: "A" }, { name: "Oil", size: "1 L", price: 150, in_stock: true, shop_id: "A" }, { name: "Sugar", size: "1 kg", price: 45, in_stock: true, shop_id: "B" }, { name: "Oil", size: "1 L", price: 160, in_stock: true, shop_id: "B" }].map((p) => ({ aliases: [], offer: null, ...p }));
+  const bill = [0, 1, 2, 3].map((item) => ({ item, qty: 1 }));
+  assert.ok(safeReply("1. Shop A - ₹190\n2. Shop B - ₹205\nYou save ₹15", { delivery: null, payment: null }, rows, "sugar, oil", bill));
+  assert.ok(!safeReply("Shop A - ₹180", { delivery: null, payment: null }, rows, "sugar, oil", bill));
+});

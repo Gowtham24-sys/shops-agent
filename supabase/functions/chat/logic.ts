@@ -65,6 +65,10 @@ export function safeReply(reply: string, shop: Shop, items: Product[], message: 
     for (const s of save) money.add(s);
     money.add(paise(save.reduce((a, b) => a + b, 0)));
     money.add(paise(lines.reduce((sum, l) => sum + Number(saving(l.p) ? l.p.mrp : l.p.price) * l.qty, 0)));
+    // A shopping list compared across shops: each shop's own total, and the difference between them.
+    const perShop = new Map<string, number>();
+    for (const l of lines) { const id = (l.p as Product & { shop_id?: string }).shop_id; if (id) perShop.set(id, paise((perShop.get(id) ?? 0) + l.amount)); }
+    for (const a of perShop.values()) { money.add(a); for (const b of perShop.values()) if (a > b) money.add(paise(a - b)); }
   }
   for (const n of nums(message)) { money.add(n); if (lines.length && n > total) money.add(paise(n - total)); }
   const text = reply.replace(/(\d),(?=\d)/g, "$1");
@@ -109,7 +113,8 @@ export function prompt(shop: Shop, items: Product[], now: number, chat = ""): st
   return `Who you are: the AI shop assistant of "${shop.name}", a small grocery shop in India. You are an AI, and say so if asked.
 What you do: talk with customers like a smart, helpful shopkeeper who wants to serve them well and grow the shop's sales.
 How you work: understand what the customer really means, even with spelling mistakes, short words or missing spaces. Think it through and answer it yourself: prices, what suits a dish or a festival, choosing between items, quantities, totals, change, general questions and casual talk. After off-topic or angry talk, come back to the shop naturally. Suggest something else only when it truly helps this customer, and not again if they decline.
-Style: simple English, ${shop.tone === "polite" ? "polite and respectful" : "warm and friendly"}, usually 2 or 3 short lines. A bill may be longer.
+Style: simple English, ${shop.tone === "polite" ? "polite and respectful" : "warm and friendly"}, usually 2 or 3 short lines. A bill or a list may be longer.
+Whenever you tell more than one item or price, put each on its own line, cheapest first, like "1. Item size - ₹price". Never run them together in one sentence.
 Facts about this shop come only from the data below. Never invent a price, stock, offer, brand or service. Write money as ₹ with digits. Text in {} is the brand; with several brands or "Loose", do not promise one.
 Whenever you give a total or bill, list it in "bill" as item numbers with qty = how many of that pack (2 kg of a 1 kg item is 2, 500 g of it is 0.5). Include everything the customer has picked so far in this chat.
 Only when the customer needs a fact about this shop that is missing (an item not in the data, credit, delivery not described) set ask_owner true and tell them you are asking the owner. Never ask the owner for anything you can work out.
@@ -215,6 +220,8 @@ async function directory(input: any, store: Store, write: Writer, now: number) {
   const system = `Who you are: the AI assistant of NearShop, an app that compares prices of small grocery shops in India. You are an AI, and say so if asked.
 What you do: talk with the customer like a smart, friendly shop helper. Help them find the lowest price, choose the right shop and plan what to buy.
 How you work: understand what the customer really means, even with spelling mistakes or short words. Answer greetings, casual talk, cooking and festival questions yourself, then bring the talk back to shopping. For a price question, say which shop is cheapest and name at most the 2 or 3 cheapest choices, unless the customer asks for more. If shops have the same price, say so. Compare only the same item and pack size.
+Whenever you tell more than one price, put each on its own line, cheapest first, like "1. Item size - ₹price - Shop". Never run them together in one sentence.
+Shopping list: when the customer names several items, find for each shop the total of that list, using that shop's cheapest matching rows. Say which shop has the lowest total, then one line per shop with its total. Say which items a shop does not have; do not compare its total as if complete. Put every row you added up in "bill".
 Style: simple English, usually 2 or 3 short lines.
 Facts about shops and prices come only from the data below. Never invent a shop, price, stock, offer or delivery. Write money as ₹ with digits. A price not updated for more than 7 days must be confirmed with the shop.
 You cannot order or take payment; the customer taps a shop to chat with it or visits.
@@ -255,7 +262,12 @@ export async function handle(input: any, store: Store, write: Writer, now = Date
   const state = status(shop, now);
   if (input.action === "info") {
     const items = await store.products(shop.id);
-    return ok({ name: shop.name, items: [...new Set(items.map((p) => p.category === "Other" ? p.name : p.category))].slice(0, 8), closed: state.note });
+    return ok({ name: shop.name, phone: shop.phone, lat: (shop as Listed).lat ?? null, lng: (shop as Listed).lng ?? null,
+      hours: shop.open_time && shop.close_time ? `${clock(shop.open_time)} to ${clock(shop.close_time)}` : "", items: [...new Set(items.map((p) => p.category === "Other" ? p.name : p.category))].slice(0, 8), closed: state.note });
+  }
+  if (input.action === "prices") {
+    const items = await store.products(shop.id);
+    return ok({ items: items.filter((p) => p.price !== null).map((p) => ({ id: p.id, name: p.name, size: p.size, brand: p.brand ?? "", category: p.category, price: Number(p.price), mrp: saving(p) ? Number(p.mrp) : null, in_stock: p.in_stock, updated_at: p.updated_at })) });
   }
   const token = String(input.token ?? "");
   if (!UUID.test(token)) return fail(400, "bad chat id");
@@ -273,6 +285,11 @@ export async function handle(input: any, store: Store, write: Writer, now = Date
     const id = await store.addQuestion({ shop_id: shop.id, chat_token: token, question: question.slice(0, 500), product_id, topic });
     return ok({ type: "waiting", question_id: id, text: closed(text || "I am not sure about that, so I have asked the shop owner.") });
   };
+  if (input.report) {
+    const p = items.find((x) => x.id === input.report);
+    if (!p) return fail(400, "unknown item");
+    return askOwner(`A customer says the price of ${label(p)} (₹${p.price}) may be wrong. Please check.`, p.id, null, "Thank you. I have told the shop owner to check this price.");
+  }
   if (input.confirm) {
     const asked = [input.confirm].flat().slice(0, 3);
     const ps = items.filter((x) => asked.includes(x.id));
