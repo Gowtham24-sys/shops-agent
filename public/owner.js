@@ -175,7 +175,7 @@
     box.querySelector(".none").hidden = open.length > 0;
   }
 
-  const money = (value, label) => field({ type: "number", min: 0, step: "0.01", value, placeholder: label, inputmode: "decimal" });
+  const priceBox = (value, label) => field({ type: "number", min: 0, step: "0.01", value, placeholder: label, inputmode: "decimal" });
   const read = (input) => input.value === "" ? null : Number(input.value);
   let view = "mine", category = "", search = "", openItem = "";
   function items(main) {
@@ -186,7 +186,7 @@
   }
 
   const itemCard = (p) => {
-    const cost = money(p.price, "₹ Your price"), mrp = money(p.mrp, "₹ MRP (optional)");
+    const cost = priceBox(p.price, "₹ Your price"), mrp = priceBox(p.mrp, "₹ MRP (optional)");
     const brand = field({ value: p.brand || "", placeholder: "Brand (optional)", maxlength: 100 });
     const offer = field({ value: p.offer || "", placeholder: "Offer (optional), e.g. 2 for ₹90", maxlength: 100 });
     const stock = h("input", { type: "checkbox", checked: p.in_stock });
@@ -234,7 +234,7 @@
     if (!category) category = LIST[0].category;
     browse(body, "Add from full list", () => LIST, (x) => {
       const has = owned(x);
-      const price = money(x.rate, "₹ Your price");
+      const price = priceBox(x.rate, "₹ Your price");
       return h("div", { class: "item", "data-item": label(x) }, h("b", {}, label(x)), h("p", { class: "mute" }, x.brand, x.rate != null && ` · ${x.loose ? "typical rate" : "MRP"} ₹${x.rate}`),
         has ? h("p", { class: "mute" }, "✓ Already in your items") : h("div", { class: "say" }, price, btn("Add", async () => {
           const item = fromList(x, read(price));
@@ -248,7 +248,7 @@
     const name = field({ placeholder: "Item name", maxlength: 80 });
     const brand = field({ placeholder: "Brand (optional)", maxlength: 100 });
     const size = field({ placeholder: "Size, e.g. 1 kg, 500 ml, 1 pc", maxlength: 30 });
-    const cost = money("", "₹ Your price"), mrp = money("", "₹ MRP (optional)");
+    const cost = priceBox("", "₹ Your price"), mrp = priceBox("", "₹ MRP (optional)");
     const kind = h("select", { "aria-label": "Category" }, CATEGORIES.map((c) => h("option", { value: c }, c)));
     kind.value = "Other";
     const photo = photoInput();
@@ -351,11 +351,54 @@
         h("p", { class: "mute" }, "Google Maps: open your Business Profile → Edit profile → Website, and paste this link. Print the QR code and keep it at the counter.")),
       card("Shop name and location", name, btn("Save name", () => name.value.trim().length > 1 && saveShop({ name: name.value.trim() })),
         btn("Update location", () => new Promise((done) => navigator.geolocation.getCurrentPosition(async (p) => { await saveShop({ lat: p.coords.latitude, lng: p.coords.longitude }); done(); }, () => { toast("Could not get location"); done(); }, { enableHighAccuracy: true, timeout: 15000 })), "alt")),
+      card("Privacy", h("label", { class: "switch" }, h("input", { type: "checkbox", id: "listed", checked: !shop.hidden, onchange: (e) => saveShop({ hidden: !e.target.checked }) }), "Show my shop in the public list"),
+        h("p", { class: "mute" }, "When off, only people with your shop link can find you."),
+        btn("Delete my shop", async () => {
+          if (prompt(`This removes your shop, items, questions and accounts book for ever.\nType DELETE to continue.`) !== "DELETE") return;
+          const bucket = sb.storage.from("item-photos");
+          const files = (await bucket.list(shop.id, { limit: 1000 })).data || [];
+          if (files.length) await bucket.remove(files.map((f) => `${shop.id}/${f.name}`));
+          must(await sb.rpc("delete_my_shop"));
+          shop = null; chatLog = []; tab = "home"; await route();
+        }, "danger")),
       await keyCard(),
       btn("Sign out", async () => { await sb.auth.signOut(); shop = null; chatLog = []; await route(); }, "alt wide"));
   }
 
-  const TABS = [["home", "Home", home], ["items", "Items", items], ["agent", "My Agent", agent], ["shop", "Shop", shopTab]];
+  // ---------- income and expense ----------
+  const dayText = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const rupees = (n) => (n < 0 ? "−₹" : "₹") + Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  async function moneyTab(main) {
+    const now = new Date(), today = dayText(now), month = today.slice(0, 7), last = dayText(new Date(now.getFullYear(), now.getMonth() - 1, 1)).slice(0, 7);
+    // ponytail: this month and last month, at most 1000 entries. Sum in the database if a shop outgrows that.
+    const rows = must(await sb.from("money_entries").select("id,kind,amount,note,on_date,created_at").eq("shop_id", shop.id).gte("on_date", last + "-01").order("on_date", { ascending: false }).limit(1000));
+    const total = (title, list) => {
+      const sum = (kind) => list.filter((r) => r.kind === kind).reduce((a, r) => a + Number(r.amount), 0);
+      const income = sum("income"), expense = sum("expense");
+      return h("div", { class: "total", "data-total": title }, h("b", {}, title), h("span", {}, "Income ", h("b", { class: "open" }, rupees(income))), h("span", {}, "Expense ", h("b", { class: "shut" }, rupees(expense))), h("span", {}, income >= expense ? "Profit " : "Loss ", h("b", {}, rupees(income - expense))));
+    };
+    const save = async (list, when) => { must(await sb.from("money_entries").insert(list.map((e) => ({ shop_id: shop.id, kind: e.kind, amount: e.amount, note: e.note, on_date: when })))); toast("Saved"); await render(); };
+    const ask = h("div");
+    const input = field({ placeholder: "e.g. sales 5000, rent 3000", maxlength: 300 });
+    const enter = async (text) => {
+      const list = parseMoney(text);
+      if (!list.length) return toast("Say or type an amount");
+      const when = dayText(new Date(Date.now() - (/\byesterday\b/i.test(text) ? 86400000 : 0)));
+      const sure = list.filter((e) => e.kind), unsure = list.filter((e) => !e.kind);
+      if (!unsure.length) return save(sure, when);
+      const choose = async (kind) => save([...sure, ...unsure.map((e) => ({ ...e, kind }))], when);
+      ask.replaceChildren(h("p", {}, `${unsure.map((e) => rupees(e.amount) + (e.note ? " " + e.note : "")).join(", ")}: is it income or expense?`), btn("Income", () => choose("income")), btn("Expense", () => choose("expense"), "alt"));
+    };
+    main.append(
+      card("Add income or expense", h("form", { class: "say", onsubmit: (e) => { e.preventDefault(); enter(input.value); } }, input, h("button", {}, "Add"), mic(enter)), ask),
+      card("Totals", total("Today", rows.filter((r) => r.on_date === today)), total("This month", rows.filter((r) => r.on_date.startsWith(month))), total("Last month", rows.filter((r) => r.on_date.startsWith(last)))),
+      card("Entries", rows.length ? rows.slice(0, 50).map((r) => h("div", { class: "entry" }, h("span", {}, r.note || (r.kind === "income" ? "Income" : "Expense"), h("small", { class: "mute" }, " " + new Date(r.on_date + "T00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" }))),
+        h("b", { class: r.kind === "income" ? "open" : "shut" }, (r.kind === "income" ? "+" : "−") + rupees(Number(r.amount))),
+        btn("✕", async () => { if (confirm("Remove this entry?")) { must(await sb.from("money_entries").delete().eq("id", r.id)); await render(); } }, "alt small", "Remove entry")))
+        : h("p", { class: "mute" }, "Nothing yet. Only you can see this.")));
+  }
+
+  const TABS = [["home", "Home", home], ["items", "Items", items], ["money", "Money", moneyTab], ["agent", "My Agent", agent], ["shop", "Shop", shopTab]];
   let drawing = 0;
   async function render() {
     const turn = ++drawing;
@@ -376,6 +419,7 @@
     app.replaceChildren(header("NearShop", "For shop owners"), h("main", {}, card("Sign in to manage your shop",
       email, btn("Email me a sign-in link", async () => {
         if (!/^\S+@\S+\.\S+$/.test(email.value.trim())) return alert("Enter your email address.");
+        remember("returnTo", "");
         must(await sb.auth.signInWithOtp({ email: email.value.trim(), options: { emailRedirectTo: redirect } }));
         note.textContent = "Check your email and tap the link. Look in Spam too.";
       }, "wide"), note),
@@ -404,6 +448,9 @@
     clearInterval(timer);
     const { data: { session } } = await sb.auth.getSession();
     if (!session) return signIn();
+    let back;
+    try { back = JSON.parse(remember("returnTo")); } catch { }
+    if (back && Date.now() - back.at < 3600000 && /^shops\.html(\?install=1)?$/.test(back.to)) { remember("returnTo", ""); return location.replace(back.to); }
     shop = must(await sb.from("shops").select("*").maybeSingle());
     if (!shop) return newShop();
     await load();

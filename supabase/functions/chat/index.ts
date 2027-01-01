@@ -18,7 +18,7 @@ const listItems: Store["listItems"] = async (ids) => {
 };
 
 const store: Store = {
-  listShops: async () => must(await db.from("shops").select("id,slug,name,lat,lng,photo,blocked,tone,open_time,close_time,is_closed,phone,delivery,payment").eq("basic_done", true).eq("blocked", false).order("name").limit(500))!,
+  listShops: async () => must(await db.from("shops").select("id,slug,name,lat,lng,photo,blocked,tone,open_time,close_time,is_closed,phone,delivery,payment").eq("basic_done", true).eq("blocked", false).eq("hidden", false).order("name").limit(500))!,
   listItems,
   shopBySlug: async (slug) => must(await db.from("shops").select("id,name,blocked,tone,open_time,close_time,is_closed,phone,delivery,payment").eq("slug", slug).maybeSingle()),
   products: async (id) => must(await db.from("products").select("id,name,category,size,price,in_stock,offer,push,aliases,updated_at,brand,mrp,photo").eq("shop_id", id).order("name"))!,
@@ -52,7 +52,15 @@ const cors = { "access-control-allow-origin": "*", "access-control-allow-headers
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   try {
-    const out = await handle(await req.json(), store, write);
+    const input = await req.json();
+    // A shop's own chat link is open to all. The all-shops assistant (the app) needs a logged-in customer.
+    if (input?.action === "main") {
+      const jwt = (req.headers.get("authorization") ?? "").replace(/^Bearer /i, "");
+      const user = jwt ? (await db.auth.getUser(jwt)).data.user : null;
+      if (!user) return Response.json({ error: "login needed" }, { status: 401, headers: cors });
+      if (!must(await db.rpc("bump_user_usage", { p_user: user.id, p_limit: 100 }))) return Response.json({ error: "daily limit reached" }, { status: 429, headers: cors });
+    }
+    const out = await handle(input, store, write);
     return Response.json(out.body, { status: out.status, headers: cors });
   } catch (e) {
     console.error(e);

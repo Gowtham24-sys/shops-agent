@@ -6,7 +6,7 @@ import path from "node:path";
 import { handle } from "../supabase/functions/chat/logic.ts";
 
 const root = new URL("../public/", import.meta.url).pathname;
-const db = { shops: [], products: [], questions: [] };
+const db = { shops: [], products: [], questions: [], money_entries: [] };
 let n = 0, hasKey = false;
 export const photos = new Map();
 const now = () => new Date().toISOString();
@@ -14,7 +14,7 @@ const id = () => "00000000-0000-4000-8000-" + String(++n).padStart(12, "0");
 
 const store = {
   shopBySlug: async (s) => db.shops.find((x) => x.slug === s) ?? null,
-  listShops: async () => db.shops.filter((s) => s.basic_done && !s.blocked),
+  listShops: async () => db.shops.filter((s) => s.basic_done && !s.blocked && !s.hidden),
   listItems: async (ids) => db.products.filter((p) => ids.includes(p.shop_id) && p.in_stock && p.price !== null),
   products: async (sid) => db.products.filter((p) => p.shop_id === sid),
   questionCounts: async (sid, t) => ({ open: db.questions.filter((q) => q.chat_token === t && !q.answer).length, today: db.questions.length }),
@@ -26,7 +26,7 @@ function query({ table, op, values, filters }) {
   const rows = db[table];
   const hit = rows.filter((r) => filters.every(([k, v]) => (r[k] ?? null) === v));
   const made = [];
-  if (op === "insert") for (const v of [values].flat()) { const row = ({ id: id(), created_at: now(), updated_at: now(), ...(table === "shops" ? { slug: "demo", blocked: false, tone: "friendly", is_closed: false, basic_done: false, open_time: null, close_time: null, phone: null, delivery: null, payment: null, photo: null, lat: null, lng: null } : {}), ...(table === "products" ? { price: null, in_stock: true, aliases: [], size: "", category: "Other", offer: null, push: false } : {}), ...v }); rows.push(row); made.push(row); }
+  if (op === "insert") for (const v of [values].flat()) { const row = ({ id: id(), created_at: now(), updated_at: now(), ...(table === "shops" ? { slug: "demo", blocked: false, tone: "friendly", is_closed: false, basic_done: false, open_time: null, close_time: null, phone: null, delivery: null, payment: null, photo: null, hidden: false, lat: null, lng: null } : {}), ...(table === "products" ? { price: null, in_stock: true, aliases: [], size: "", category: "Other", offer: null, push: false } : {}), ...v }); rows.push(row); made.push(row); }
   if (op === "update") hit.forEach((r) => Object.assign(r, values, table === "products" ? { updated_at: now() } : {}));
   if (op === "delete") db[table] = rows.filter((r) => !hit.includes(r));
   return op === "insert" ? made : hit;
@@ -34,13 +34,15 @@ function query({ table, op, values, filters }) {
 
 const FAKE = `window.supabase={createClient(){const call=(u,b)=>fetch(u,{method:"POST",body:JSON.stringify(b)}).then(r=>r.json());
 const from=(table)=>{const q={table,op:"select",filters:[]};let one=false;const a={select:()=>a,order:()=>a,limit:()=>a,maybeSingle:()=>(one=true,a),single:()=>(one=true,a),
-insert:(v)=>(q.op="insert",q.values=v,a),update:(v)=>(q.op="update",q.values=v,a),delete:()=>(q.op="delete",a),eq:(k,v)=>(q.filters.push([k,v]),a),is:(k,v)=>(q.filters.push([k,v]),a),
+insert:(v)=>(q.op="insert",q.values=v,a),update:(v)=>(q.op="update",q.values=v,a),delete:()=>(q.op="delete",a),eq:(k,v)=>(q.filters.push([k,v]),a),gte:()=>a,is:(k,v)=>(q.filters.push([k,v]),a),
 then:(ok,no)=>call("/testdb",q).then(d=>({data:one?d[0]??null:d,error:null})).then(ok,no)};return a};
 const storage={from:()=>({upload:async(path,blob)=>{await fetch("/upload/"+path,{method:"POST",body:blob});return{error:null}},remove:async()=>({error:null})})};
 return{from,storage,rpc:async()=>({data:await call("/haskey",{}),error:null}),functions:{invoke:async(_,{body})=>(await call("/setkey",body),{error:null})},
-auth:{getSession:async()=>({data:{session:{user:{}}}}),signOut:async()=>{},signInWithOAuth:async()=>({}),signInWithOtp:async()=>({})}}}};`;
+auth:{getSession:async()=>({data:{session:localStorage.fakeOut?null:{access_token:"t",user:{user_metadata:JSON.parse(localStorage.fakeMeta||"{}")}}}}),updateUser:async({data})=>{localStorage.fakeMeta=JSON.stringify(data);return{error:null}},signOut:async()=>{},signInWithOAuth:async()=>({}),signInWithOtp:async()=>({})}}}};`;
 
-const send = (res, type, body) => { res.writeHead(200, { "content-type": type }); res.end(body); };
+// The same content policy as the live site, so a blocked script or style shows up in tests.
+const csp = fs.readFileSync(root + "_headers", "utf8").match(/Content-Security-Policy: (.*)/)[1];
+const send = (res, type, body) => { res.writeHead(200, { "content-type": type, ...(type.startsWith("text/html") && { "content-security-policy": csp }) }); res.end(body); };
 export const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   let raw = ""; for await (const c of req) raw += c;
@@ -58,6 +60,6 @@ export const server = http.createServer(async (req, res) => {
   const file = path.join(root, url.pathname === "/" ? "index.html" : path.normalize(url.pathname));
   if (!file.startsWith(root) || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
   let body = fs.readFileSync(file);
-  if (/(index|test)\.html$/.test(file)) body = String(body).replace(/https:\/\/cdn\.jsdelivr\.net[^"]+/, "/fake-supabase.js");
+  if (/(index|test|shops)\.html$/.test(file)) body = String(body).replace(/https:\/\/cdn\.jsdelivr\.net[^"]+/, "/fake-supabase.js");
   send(res, { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png" }[path.extname(file)] + "; charset=utf-8", body);
 }).listen(8787, "127.0.0.1", () => console.log("demo on http://127.0.0.1:8787"));

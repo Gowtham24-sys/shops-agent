@@ -2,11 +2,49 @@
 (async () => {
   const app = document.getElementById("app");
   const FRESH_DAYS = 7, DISTANCES = [1, 2, 5, 10, 25, 0]; // 0 = any distance
+  const sb = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY);
   const api = async (body) => {
-    const r = await fetch(CONFIG.SUPABASE_URL + "/functions/v1/chat", { method: "POST", headers: { "content-type": "application/json", apikey: CONFIG.SUPABASE_KEY }, body: JSON.stringify(body) });
+    const { data: { session } } = await sb.auth.getSession();
+    const r = await fetch(CONFIG.SUPABASE_URL + "/functions/v1/chat", { method: "POST", headers: { "content-type": "application/json", apikey: CONFIG.SUPABASE_KEY, ...(session && { authorization: "Bearer " + session.access_token }) }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error(r.status);
     return r.json();
   };
+
+  // ---------- the app needs a login: phone number and an email link ----------
+  const wantsInstall = new URLSearchParams(location.search).has("install");
+  const screen = (...kids) => app.replaceChildren(h("header", {}, h("b", {}, "NearShop", h("small", {}, "Shops near you"))), h("main", {}, h("section", { class: "card" }, ...kids),
+    h("p", { class: "mute" }, h("a", { href: "privacy.html" }, "Privacy and terms"))));
+  const phoneField = () => h("input", { type: "tel", placeholder: "Your phone number", "aria-label": "Your phone number", maxlength: 15, autocomplete: "tel" });
+  const cleanPhone = (v) => { const n = v.replace(/[\s-]/g, ""); return /^\+?\d{10,13}$/.test(n) ? n : null; };
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) {
+    const phone = phoneField(), email = h("input", { type: "email", placeholder: "Your email", "aria-label": "Your email", autocomplete: "email" }), note = h("p", { class: "mute" });
+    return screen(h("h2", {}, "Log in to use the app"), h("p", {}, "See all shops, compare prices and chat with our assistant."), phone, email,
+      h("form", { onsubmit: async (e) => {
+        e.preventDefault();
+        const number = cleanPhone(phone.value);
+        if (!number || !/^\S+@\S+\.\S+$/.test(email.value.trim())) return alert("Enter your phone number and email.");
+        remember("phone", number);
+        remember("returnTo", JSON.stringify({ to: "shops.html" + location.search, at: Date.now() }));
+        const { error } = await sb.auth.signInWithOtp({ email: email.value.trim(), options: { emailRedirectTo: location.origin + "/shops.html" + location.search, data: { phone: number } } });
+        note.textContent = error ? "Could not send the email. Please try again later." : "Check your email and tap the link. Look in Spam too.";
+      } }, h("button", { class: "wide" }, "Email me a login link")), note);
+  }
+  remember("returnTo", "");
+  if (!session.user.user_metadata?.phone) {
+    const saved = cleanPhone(remember("phone") || "");
+    if (saved) await sb.auth.updateUser({ data: { phone: saved } });
+    else {
+      const phone = phoneField();
+      return screen(h("h2", {}, "Your phone number"), phone, h("button", { type: "button", class: "wide", onclick: async () => {
+        const number = cleanPhone(phone.value);
+        if (!number) return alert("Enter your phone number.");
+        const { error } = await sb.auth.updateUser({ data: { phone: number } });
+        if (error) return alert("Could not save. Please try again.");
+        location.reload();
+      } }, "Continue"));
+    }
+  }
 
   // A moving shop drawing, for shops without a photo.
   const SCENE = `<svg class="scene" viewBox="0 0 320 140" role="img" aria-label="Grocery shop">
@@ -111,8 +149,11 @@
   where.addEventListener("click", () => locate(false));
 
   const input = h("input", { placeholder: "Ask anything, e.g. low price sugar", maxlength: 500, "aria-label": "Message" });
-  app.replaceChildren(...[installBanner(), h("header", {}, h("b", {}, "NearShop", h("small", {}, "AI assistant for shops near you"))),
-    h("main", {}, h("div", { class: "filters" }, distance, where), map, h("div", { class: "msg" }, "Hi! Ask me for any item and I will find the best price for you."), log, list),
+  const installCard = wantsInstall && !matchMedia("(display-mode: standalone)").matches && h("section", { class: "card" }, h("h2", {}, "Install the NearShop app"),
+    h("p", {}, "All shops, lowest prices and chat, from your home screen."), h("button", { type: "button", class: "wide", onclick: () => installApp() }, "Install now"));
+  const signOut = h("button", { type: "button", class: "alt", onclick: async () => { await sb.auth.signOut(); sessionStorage.removeItem("main"); location.assign("shops.html"); } }, "Log out");
+  app.replaceChildren(...[h("header", {}, h("b", {}, "NearShop", h("small", {}, "AI assistant for shops near you")), signOut),
+    h("main", {}, installCard, h("div", { class: "filters" }, distance, where), map, h("div", { class: "msg" }, "Hi! Ask me for any item and I will find the best price for you."), log, list),
     h("div", { class: "bar" }, h("form", { onsubmit: (e) => { e.preventDefault(); const m = input.value.trim(); if (m) { input.value = ""; send(m); } } }, input, h("button", {}, "Send")))].filter(Boolean));
   list.append(h("p", { class: "mute" }, "Loading shops…"));
   try { shops = (await api({ action: "shops" })).shops; } catch { list.replaceChildren(h("p", { class: "err" }, "Could not load the shops. Please try again.")); return; }

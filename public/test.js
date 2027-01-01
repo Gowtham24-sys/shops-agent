@@ -19,8 +19,9 @@
     try { show(true, title, await run(), started); } catch (e) { show(false, title, e.message || String(e), started); }
   };
   const need = (ok, why) => { if (!ok) throw new Error(why); };
+  const call = (body, login = true) => fetch(CONFIG.SUPABASE_URL + "/functions/v1/chat", { method: "POST", headers: { "content-type": "application/json", apikey: CONFIG.SUPABASE_KEY, ...(login && session && { authorization: "Bearer " + session.access_token }) }, body: JSON.stringify(body) });
   const api = async (body) => {
-    const r = await fetch(CONFIG.SUPABASE_URL + "/functions/v1/chat", { method: "POST", headers: { "content-type": "application/json", apikey: CONFIG.SUPABASE_KEY }, body: JSON.stringify(body) });
+    const r = await call(body);
     need(r.ok, "Server error " + r.status);
     return r.json();
   };
@@ -37,8 +38,16 @@
       need(!shop || shops.some((s) => s.slug === shop.slug), "Your shop is not in the list.");
       return shops.map((s) => `${s.name}${s.closed ? " (closed now)" : ""}`).join("\n");
     });
+    await check("Safety: the app assistant needs a login", async () => {
+      need((await call({ action: "main", message: "hi" }, false)).status === 401, "It answered without a login.");
+      return "Blocked without login.";
+    });
+    await check("Safety headers on the website", async () => {
+      need((await fetch("shop.html")).headers.get("content-security-policy"), "Missing.");
+      return "On.";
+    });
     const history = [];
-    for (const message of ["hi how are you", "low price sugar", "suger rate which shop is best?", "what do i need for tea, and where is it cheap?"]) {
+    for (const message of session ? ["hi how are you", "low price sugar", "suger rate which shop is best?", "what do i need for tea, and where is it cheap?"] : []) {
       await check("Main assistant: " + message, async () => {
         const r = await api({ action: "main", message, history, near: null });
         history.push({ me: true, text: message }, { me: false, text: r.text });
@@ -70,6 +79,18 @@
         await bucket.remove([path]);
       }
       return "Works. Your old photo setting is back.";
+    });
+  }
+
+  async function moneyCheck() {
+    await check("Income and expense: add and remove", async () => {
+      const { error } = await sb.from("money_entries").insert({ shop_id: shop.id, kind: "income", amount: 1, note: "one-click test" });
+      need(!error, error?.message);
+      const found = await sb.from("money_entries").select("id").eq("shop_id", shop.id).eq("note", "one-click test");
+      need(found.data?.length, "The entry was not saved.");
+      const gone = await sb.from("money_entries").delete().eq("note", "one-click test");
+      need(!gone.error, gone.error?.message);
+      return "Saved, read and removed.";
     });
   }
 
@@ -105,7 +126,7 @@
     button.disabled = true; button.textContent = "Testing… wait about a minute";
     out.replaceChildren(); summary.textContent = ""; passed = failed = 0;
     await publicChecks();
-    if (shop) { await photoCheck(); await customerChecks(); await ownerChecks(); }
+    if (shop) { await photoCheck(); await moneyCheck(); await customerChecks(); await ownerChecks(); }
     summary.textContent = `${passed} passed, ${failed} failed`;
     button.textContent = "Run again"; button.disabled = false;
   } }, "Run all tests");

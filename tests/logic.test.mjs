@@ -133,3 +133,9 @@ test("3 cheapest by default, more when asked; one confirm for several items", as
   const r = await handle({ slug: "a", token, action: "ask", message: "sugar price" }, store, async () => ({ reply: "Sugar is ₹45.", ask_owner: false, topic: "", items: [3] }), at("10:00"));
   assert.equal(r.body.updated, "2026-12-30T05:00:00Z");
 });
+
+test("money words", () => {
+  assert.deepEqual(window.parseMoney("sales 5,000, rent 3000 and 200 tea").map((e) => [e.kind, e.amount, e.note]), [["income", 5000, "sales"], ["expense", 3000, "rent"], ["expense", 200, "tea"]]);
+  assert.equal(window.parseMoney("700")[0].kind, null);
+  assert.deepEqual(window.parseMoney("no numbers"), []);
+});

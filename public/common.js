@@ -16,14 +16,33 @@ window.installApp = async () => {
   if (!offer) return alert("Open your browser menu and choose “Add to Home screen”.");
   offer.prompt(); offer = null;
 };
+const standalone = () => matchMedia("(display-mode: standalone)").matches;
 window.installBanner = () => {
   const today = new Date().toDateString();
-  if (matchMedia("(display-mode: standalone)").matches || remember("noBanner") === today) return null;
+  if (standalone() || remember("noBanner") === today) return null;
   const strip = h("div", { class: "banner" }, h("span", {}, "Chat with all shops. Get our app."),
-    h("button", { type: "button", onclick: () => installApp() }, "Install"),
+    h("button", { type: "button", onclick: () => location.assign("shops.html?install=1") }, "Install"),
     h("button", { type: "button", class: "alt", "aria-label": "Close", onclick: () => { remember("noBanner", today); strip.remove(); } }, "✕"));
   return strip;
 };
+
+// A big "get the app" popup when the customer presses back from a shop's chat. Once per visit.
+window.backPopup = () => {
+  if (standalone()) return;
+  let armed = false;
+  // Browsers only allow catching "back" after the visitor has tapped or typed on the page.
+  const arm = () => { if (armed) return; armed = true; history.pushState({ stay: 1 }, ""); addEventListener("popstate", show, { once: true }); };
+  const show = () => {
+    const box = h("div", { class: "full", role: "dialog", "aria-label": "Get the NearShop app" },
+      h("h1", {}, "Get the NearShop app"),
+      h("p", {}, "See all shops near you, compare prices and find the lowest. Chat with any shop's AI assistant before you go."),
+      h("button", { type: "button", class: "alt", onclick: () => location.assign("shops.html?install=1") }, "Install the app"),
+      h("button", { type: "button", class: "plain", onclick: () => { box.remove(); history.back(); } }, "No thanks, go back"));
+    document.body.append(box);
+  };
+  addEventListener("click", arm); addEventListener("keydown", arm);
+};
+
 window.when = (iso) => {
   const d = new Date(iso), time = d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
   return "Updated " + (d.toDateString() === new Date().toDateString() ? "today" : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })) + ", " + time;
@@ -79,3 +98,13 @@ window.findItems = (query, size, products) => {
   return sized.length ? sized : hit;
 };
 window.strangePrice = (before, after) => before > 0 && (after > before * 1.8 || after < before / 1.8);
+
+/** "sales 5000, rent 3000" -> [{kind, amount, note}]. kind is null when the words do not say. */
+window.parseMoney = (text) => text.toLowerCase().replace(/(\d),(?=\d{2,3}\b)/g, "$1").split(/,|;|\n|\band\b|\.(?!\d)/).flatMap((raw) => {
+  const found = raw.match(/\d+(\.\d{1,2})?/);
+  if (!found) return [];
+  const out = /\b(expense|expenses|spent|spend|paid|pay|rent|salary|wages|bought|purchase[ds]?|electricity|current|bill|transport|auto|supplier|stock|tea|repair|emi|loan|tax)\b/.test(raw);
+  const income = /\b(sale|sales|sold|income|received|got|earned|collection|collected)\b/.test(raw);
+  const note = raw.replace(found[0], " ").replace(/₹|\b(rs|rupees|today|yesterday|for|of|is|was)\b/g, " ").replace(/\s+/g, " ").trim().slice(0, 100);
+  return [{ kind: out === income ? null : out ? "expense" : "income", amount: Number(found[0]), note }];
+}).filter((e) => e.amount > 0 && e.amount <= 10000000);

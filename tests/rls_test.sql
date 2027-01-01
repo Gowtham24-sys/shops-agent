@@ -13,6 +13,8 @@ begin execute q into got;
 end $$;
 grant execute on all functions in schema public to authenticated, anon;
 revoke execute on function public.bump_ai_usage(uuid,int) from authenticated, anon;
+revoke execute on function public.delete_my_shop() from anon;
+revoke execute on function public.bump_user_usage(uuid,int) from authenticated, anon;
 
 set role authenticated; set test.uid = '00000000-0000-0000-0000-00000000000a';
 insert into shops(name,lat,lng) values ('Shop A',13,80);
@@ -74,3 +76,24 @@ set test.uid = '00000000-0000-0000-0000-00000000000b';
 select must_be('select count(*) from storage.objects',0,'B cannot list A photos');
 reset role; set role anon;
 select must_fail('insert into storage.objects values (''item-photos'',''x/y.jpg'')','anonymous cannot upload');
+
+-- money book, hide and delete
+reset role;
+select id as a_shop from shops where owner_id = '00000000-0000-0000-0000-00000000000a' \gset
+set role authenticated; set test.uid = '00000000-0000-0000-0000-00000000000a';
+insert into money_entries(shop_id, kind, amount, note) values (:'a_shop', 'income', 500, 'sales');
+select must_be('select count(*) from money_entries',1,'owner sees own money entries');
+update shops set hidden = true;
+set test.uid = '00000000-0000-0000-0000-00000000000b';
+select must_be('select count(*) from money_entries',0,'B cannot see A money');
+select must_fail(format('insert into money_entries(shop_id,kind,amount) values (%L,''income'',1)', :'a_shop'),'B cannot write into A money');
+select public.delete_my_shop();
+reset role;
+select must_be(format('select count(*) from shops where id=%L', :'a_shop'),1,'B cannot delete A shop');
+set role anon;
+select must_fail('select * from money_entries','anonymous reads no money');
+select must_fail('select public.delete_my_shop()','anonymous cannot delete a shop');
+reset role; set role authenticated; set test.uid = '00000000-0000-0000-0000-00000000000a';
+select public.delete_my_shop();
+reset role;
+select must_be(format('select count(*) from money_entries where shop_id=%L', :'a_shop'),0,'deleting a shop removes its money book');

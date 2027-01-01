@@ -50,6 +50,7 @@
     } catch { }
   }
   function endChat() {
+    state = { token: uuid(), log: [], waiting: [] }; save(); render();
   }
   function render() {
     const input = h("input", { placeholder: "Ask about price or stock…", maxlength: 500, "aria-label": "Message" });
@@ -62,5 +63,5 @@
         log, h("p", { class: "mute" }, h("a", { href: "privacy.html" }, "Privacy"))),
       h("div", { class: "bar" }, h("form", { onsubmit: (e) => { e.preventDefault(); const m = input.value.trim(); if (m) { input.value = ""; send({ message: m }, m); } } }, input, h("button", {}, "Send"))));
   }
-  render(); oneConfirm(); setInterval(poll, window.POLL_MS || 4000);
+  render(); oneConfirm(); backPopup(); setInterval(poll, window.POLL_MS || 4000);
 })();
