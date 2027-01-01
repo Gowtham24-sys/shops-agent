@@ -50,3 +50,14 @@ a.shop{display:block;color:inherit;text-decoration:none}
 .scene .walk{animation:walk 9s linear infinite}
 @keyframes pulse{50%{transform:scale(1.15)}}@keyframes sway{50%{transform:skewX(2deg)}}@keyframes walk{from{transform:translateX(-40px)}to{transform:translateX(340px)}}
 @media (prefers-reduced-motion:reduce){.scene *{animation:none!important}}
+.filters{display:flex;gap:8px;align-items:center}.filters select{width:auto;margin:0}.filters button{margin:0;flex:1}
+.map{position:relative;margin:10px 0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#e4f1e8}
+.map svg{display:block;width:100%;height:220px}.map>button{position:absolute;top:8px;right:8px;margin:0}
+.map.big{position:fixed;inset:0;z-index:8;margin:0;border-radius:0}.map.big svg{height:100%}
+.map .sweep{transform-origin:160px 110px;animation:turn 4s linear infinite}
+.map .wave{transform-origin:160px 110px;animation:wave 2.5s ease-out infinite}
+.map .pin{cursor:pointer;animation:bob 1.6s ease-in-out infinite}
+.map text{font-size:9px;fill:var(--ink);paint-order:stroke;stroke:#fff;stroke-width:3px}
+@keyframes turn{to{transform:rotate(360deg)}}@keyframes wave{from{transform:scale(.1);opacity:.8}to{transform:scale(1);opacity:0}}@keyframes bob{50%{transform:translateY(-3px)}}
+@media (prefers-reduced-motion:reduce){.map *{animation:none!important}}
+main:has(> #log){padding-bottom:90px}

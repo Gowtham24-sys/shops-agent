@@ -1,7 +1,7 @@
-// Customer home: all joined shops, and the lowest price of an item near you.
+// Customer home: a map and list of joined shops, and an assistant that compares their prices.
 (async () => {
   const app = document.getElementById("app");
-  const NEAR_KM = 5, FRESH_DAYS = 7;
+  const FRESH_DAYS = 7, DISTANCES = [1, 2, 5, 10, 25, 0]; // 0 = any distance
   const api = async (body) => {
     const r = await fetch(CONFIG.SUPABASE_URL + "/functions/v1/chat", { method: "POST", headers: { "content-type": "application/json", apikey: CONFIG.SUPABASE_KEY }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error(r.status);
@@ -30,9 +30,45 @@
   const far = (d) => d == null ? "" : d < 1 ? `${Math.max(50, Math.round(d * 20) * 50)} m away` : `${d.toFixed(1)} km away`;
   const chat = (slug) => "shop.html?s=" + encodeURIComponent(slug);
 
-  const list = h("div"), results = h("div");
-  const search = h("input", { placeholder: "Find lowest price, e.g. sugar", maxlength: 60, "aria-label": "Search item" });
-  const where = h("button", { type: "button", class: "alt wide" }, "📍 Show shops near me");
+  let radius = Number(remember("km") ?? 5);
+  if (!DISTANCES.includes(radius)) radius = 5;
+  let chat_log = [];
+  try { chat_log = JSON.parse(sessionStorage.getItem("main")) || []; } catch { }
+  const keep = () => { try { sessionStorage.setItem("main", JSON.stringify(chat_log.slice(-20))); } catch { } };
+
+  const within = () => shops.filter((s) => { const d = km(s); return d != null && (!radius || d <= radius); }).sort((a, b) => km(a) - km(b));
+
+  const list = h("div"), log = h("div", { id: "log" }), map = h("div", { class: "map" });
+  const where = h("button", { type: "button", class: "alt" }, "📍 Show shops near me");
+  const distance = h("select", { "aria-label": "Distance" }, DISTANCES.map((d) => h("option", { value: d, selected: d === radius }, d ? `Within ${d} km` : "Any distance")));
+  distance.addEventListener("change", () => { radius = Number(distance.value); remember("km", String(radius)); drawMap(); if (!here) locate(false); });
+
+  // A simple animated map: you are in the middle, shops are placed by direction and distance.
+  function drawMap() {
+    if (!here) return map.replaceChildren();
+    const near = within(), reach = Math.max(0.2, ...near.map((s) => km(s) * 1.25));
+    const NS = "http://www.w3.org/2000/svg";
+    const el = (tag, attrs, ...kids) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); e.append(...kids); return e; };
+    const svg = el("svg", { viewBox: "0 0 320 220", role: "img", "aria-label": "Map of shops near you" },
+      ...[30, 60, 95].map((r) => el("circle", { cx: 160, cy: 110, r, fill: "none", stroke: "#9cc5ab" })),
+      el("path", { class: "sweep", d: "M160 110L160 15A95 95 0 0 1 227 43Z", fill: "#146c43", opacity: ".15" }),
+      el("circle", { class: "wave", cx: 160, cy: 110, r: 95, fill: "none", stroke: "#146c43", "stroke-width": 2 }),
+      el("circle", { cx: 160, cy: 110, r: 7, fill: "#1a73e8", stroke: "#fff", "stroke-width": 2 }), el("text", { x: 160, y: 128, "text-anchor": "middle" }, "You"),
+      el("text", { x: 8, y: 212 }, `Outer circle: ${reach < 1 ? Math.round(reach * 1000) + " m" : reach.toFixed(1) + " km"}`));
+    const placed = [];
+    for (const s of near) {
+      const east = (s.lng - here.longitude) * Math.cos(here.latitude * Math.PI / 180) * 111, north = (s.lat - here.latitude) * 111;
+      let x = 160 + east * 95 / reach, y = 110 - north * 95 / reach;
+      while (placed.concat([[160, 110]]).some(([a, b]) => Math.abs(a - x) < 60 && Math.abs(b - y) < 24)) y -= 24;
+      y = Math.max(20, y); placed.push([x, y]);
+      const pin = el("g", { class: "pin", "data-pin": s.slug }, el("path", { d: `M${x} ${y}c-9-9-9-18 0-18s9 9 0 18z`, fill: s.closed ? "#a1251b" : "#146c43" }),
+        el("circle", { cx: x, cy: y - 12, r: 3, fill: "#fff" }), el("text", { x, y: y + 10, "text-anchor": "middle" }, s.name.slice(0, 24)));
+      pin.addEventListener("click", () => location.href = chat(s.slug));
+      svg.append(pin);
+    }
+    const size = h("button", { type: "button", class: "alt small", onclick: () => { size.textContent = map.classList.toggle("big") ? "✕ Minimise" : "⤢ Maximise"; } }, map.classList.contains("big") ? "✕ Minimise" : "⤢ Maximise");
+    map.replaceChildren(svg, size);
+  }
 
   function drawShops() {
     const sorted = [...shops].sort((a, b) => (km(a) ?? 1e9) - (km(b) ?? 1e9) || a.name.localeCompare(b.name));
@@ -43,56 +79,45 @@
     if (!shops.length) list.append(h("p", { class: "mute" }, "No shops have joined yet."));
   }
 
-  let turn = 0;
-  async function find() {
-    const q = search.value.trim(), mine = ++turn;
-    if (!q) { results.replaceChildren(); list.hidden = false; return; }
-    list.hidden = true;
-    results.replaceChildren(h("p", { class: "mute" }, "Searching…"));
-    let found;
-    try { found = (await api({ action: "search", q })).results; } catch { if (mine === turn) results.replaceChildren(h("p", { class: "err" }, "Could not search. Please try again.")); return; }
-    if (mine !== turn) return;
-    const bySlug = new Map(shops.map((s) => [s.slug, s]));
-    const items = new Map();
-    for (const r of found) {
-      const shop = bySlug.get(r.slug), d = shop && km(shop);
-      if (!shop || d != null && d > NEAR_KM) continue;
-      const days = Math.floor((Date.now() - Date.parse(r.updated_at)) / 86400000);
-      const key = r.item.toLowerCase();
-      if (!items.has(key)) items.set(key, { name: r.item, offers: [] });
-      items.get(key).offers.push({ ...r, shop, d, days, old: days > FRESH_DAYS });
-    }
-    if (!items.size) return results.replaceChildren(h("p", {}, here ? `No shop within ${NEAR_KM} km has a price for this.` : "No shop has a price for this yet."));
-    // The same pack is compared with the same pack. Fresh prices come first, then the cheapest; the cheapest item is on top.
-    const order = (a, b) => a.old - b.old || a.price - b.price || (a.d ?? 1e9) - (b.d ?? 1e9);
-    const cards = [...items.values()];
-    for (const it of cards) it.offers.sort(order);
-    const verdict = ({ offers }) => {
-      if (offers.length < 2) return "Only one shop has this.";
-      const fresh = offers.filter((o) => !o.old);
-      if (fresh.length < 2) return "";
-      return fresh[0].price === fresh[fresh.length - 1].price ? `Same price in ${fresh.length} shops.` : `Lowest: ₹${fresh[0].price} at ${fresh[0].shop.name}`;
-    };
-    results.replaceChildren(...cards.sort((a, b) => order(a.offers[0], b.offers[0]) || a.name.localeCompare(b.name)).slice(0, 20).map((it) =>
-      h("section", { class: "card" }, h("h2", {}, it.name), h("p", { class: "open" }, verdict(it)),
-        it.offers.map((o) => h("a", { class: "offer", href: chat(o.slug) },
-          h("span", {}, o.shop.name, h("small", { class: "mute" }, [far(o.d), o.old ? "Old price, please confirm with shop" : o.days < 1 ? "Updated today" : `Updated ${o.days} day${o.days > 1 ? "s" : ""} ago`, o.shop.closed && "Closed now"].filter(Boolean).join(" · "))),
-          h("b", {}, "₹" + o.price))))));
+  const bubble = (m) => h("div", { class: "msg " + (m.me ? "me" : "") }, m.text, (m.offers || []).map((o) => {
+    const shop = shops.find((s) => s.slug === o.slug);
+    if (!shop) return null;
+    const days = Math.floor((Date.now() - Date.parse(o.updated_at)) / 86400000);
+    return h("a", { class: "offer", href: chat(o.slug) },
+      h("span", {}, o.item, h("small", { class: "mute" }, [shop.name, far(km(shop)), days > FRESH_DAYS ? "Old price, please confirm" : days < 1 ? "Updated today" : `Updated ${days} day${days > 1 ? "s" : ""} ago`].filter(Boolean).join(" · "))),
+      h("b", {}, "₹" + o.price));
+  }));
+  const add = (m) => { chat_log.push(m); keep(); const b = bubble(m); log.append(b); b.scrollIntoView?.({ block: "nearest" }); };
+
+  let busy = false;
+  async function send(message) {
+    if (busy) return;
+    busy = true;
+    const history = chat_log.slice(-6).map((m) => ({ me: !!m.me, text: m.text }));
+    add({ me: true, text: message });
+    const typing = h("div", { class: "msg typing" }, "Typing…");
+    log.append(typing); typing.scrollIntoView?.({ block: "nearest" });
+    try {
+      const r = await api({ action: "main", message, history, near: here ? within().map((s) => s.slug) : null, km: radius });
+      typing.remove(); add({ text: r.text, offers: r.offers });
+    } catch { typing.remove(); add({ text: "Could not send. Please try again." }); }
+    busy = false;
   }
 
   function locate(quiet) {
-    navigator.geolocation?.getCurrentPosition((p) => { here = p.coords; where.remove(); drawShops(); find(); },
+    navigator.geolocation?.getCurrentPosition((p) => { here = p.coords; where.remove(); drawShops(); drawMap(); },
       () => { if (!quiet) alert("Could not get your location. Allow location and try again."); }, { timeout: 15000, maximumAge: 300000 });
   }
   where.addEventListener("click", () => locate(false));
 
-  let wait;
-  search.addEventListener("input", () => { clearTimeout(wait); wait = setTimeout(find, 500); });
-  app.replaceChildren(...[installBanner(), h("header", {}, h("b", {}, "NearShop", h("small", {}, "Shops near you"))),
-    h("main", {}, search, where, results, list)].filter(Boolean));
+  const input = h("input", { placeholder: "Ask anything, e.g. low price sugar", maxlength: 500, "aria-label": "Message" });
+  app.replaceChildren(...[installBanner(), h("header", {}, h("b", {}, "NearShop", h("small", {}, "AI assistant for shops near you"))),
+    h("main", {}, h("div", { class: "filters" }, distance, where), map, h("div", { class: "msg" }, "Hi! Ask me for any item and I will find the best price for you."), log, list),
+    h("div", { class: "bar" }, h("form", { onsubmit: (e) => { e.preventDefault(); const m = input.value.trim(); if (m) { input.value = ""; send(m); } } }, input, h("button", {}, "Send")))].filter(Boolean));
   list.append(h("p", { class: "mute" }, "Loading shops…"));
   try { shops = (await api({ action: "shops" })).shops; } catch { list.replaceChildren(h("p", { class: "err" }, "Could not load the shops. Please try again.")); return; }
   drawShops();
+  log.replaceChildren(...chat_log.map(bubble));
   // Ask for location by itself only when it was already allowed.
   navigator.permissions?.query({ name: "geolocation" }).then((s) => s.state === "granted" && locate(true)).catch(() => { });
 })();

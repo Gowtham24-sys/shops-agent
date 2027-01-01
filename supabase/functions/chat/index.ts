@@ -34,6 +34,11 @@ const store: Store = {
 };
 
 const write = geminiWriter(async (shopId) => {
+  // The all-shops assistant always uses the app's key, with its own daily limit.
+  if (shopId === "main") {
+    const key = Deno.env.get("GEMINI_API_KEY");
+    return key && must(await db.rpc("bump_app_usage", { p_limit: 500 })) ? key : null;
+  }
   const own = must(await db.from("shop_secrets").select("key_cipher").eq("shop_id", shopId).maybeSingle());
   const secret = Deno.env.get("KEY_ENCRYPTION_SECRET");
   let key = Deno.env.get("GEMINI_API_KEY") ?? null;

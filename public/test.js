@@ -37,15 +37,17 @@
       need(!shop || shops.some((s) => s.slug === shop.slug), "Your shop is not in the list.");
       return shops.map((s) => `${s.name}${s.closed ? " (closed now)" : ""}`).join("\n");
     });
-    for (const q of ["sugar", "suger"]) await check(`Lowest price search: "${q}"`, async () => {
-      const { results } = await api({ action: "search", q });
-      need(results.length, "No price found.");
-      const wrong = results.filter((r) => !/sugar/i.test(r.item));
-      need(!wrong.length, "Wrong item shown: " + wrong[0]?.item);
-      need(results.every((r, i) => !i || results[i - 1].price <= r.price), "The cheapest price is not first.");
-      const names = new Map((await listed()).map((s) => [s.slug, s.name]));
-      return results.slice(0, 6).map((r) => `₹${r.price} · ${r.item} · ${names.get(r.slug)}`).join("\n") + `\n${results.length} prices found`;
-    });
+    const history = [];
+    for (const message of ["hi how are you", "low price sugar", "suger rate which shop is best?", "what do i need for tea, and where is it cheap?"]) {
+      await check("Main assistant: " + message, async () => {
+        const r = await api({ action: "main", message, history, near: null });
+        history.push({ me: true, text: message }, { me: false, text: r.text });
+        need(!/a little busy/.test(r.text), r.text);
+        need(!/sugar|suger/.test(message) || r.offers.some((o) => /sugar/i.test(o.item)), "No sugar price shown.\n" + r.text);
+        const names = new Map((await listed()).map((s) => [s.slug, s.name]));
+        return [r.text, ...r.offers.slice(0, 5).map((o) => `₹${o.price} · ${o.item} · ${names.get(o.slug)}`)].join("\n");
+      });
+    }
   }
 
   async function photoCheck() {
@@ -109,7 +111,7 @@
     !shop && h("div", { class: "card warn" }, h("p", {}, "You are not signed in, so only customer pages are tested. For all tests, sign in as owner and open this page again."), h("a", { class: "button", href: "./" }, "Sign in")),
     h("p", {}, "Your items and prices are not changed. A test question may appear in your questions list."), button, summary, out,
     h("div", { class: "card" }, h("h2", {}, "Check these 3 by hand"),
-      h("p", {}, "1. On the shops page, tap “Show shops near me”. The distance should show."),
+      h("p", {}, "1. On the shops page, tap “Show shops near me”. The map should show; try Maximise and the distance list."),
       h("p", {}, "2. In a shop chat, tap Install. Open the app from your home screen: the shop list should open."),
       h("p", {}, "3. On the owner page, tap the mic and say a price."))));
 })();

@@ -92,18 +92,30 @@ test("a busy AI does not send the message to the owner", async () => {
   assert.match((await ask("sugar price", async () => "busy")).text, /₹45/);
 });
 
-test("public list and price search", async () => {
+test("public list and main assistant", async () => {
   const shop = { id: "s1", slug: "a", name: "A", lat: 13, lng: 80, photo: null, blocked: false, is_closed: false, open_time: null, close_time: null, phone: "999" };
   const item = (name, price, more = {}) => ({ shop_id: "s1", name, size: "1 kg", category: "Sugar and salt", brand: null, aliases: [], price, in_stock: true, updated_at: "2026-12-30T00:00:00Z", ...more });
   const store = { listShops: async () => [shop], listItems: async () => [item("White Sugar", 45), item("Rock Salt", 30), item("Jaggery", 60, { in_stock: false })] };
   const list = await handle({ action: "shops" }, store, null);
   assert.deepEqual(Object.keys(list.body.shops[0]).sort(), ["closed", "lat", "lng", "name", "photo", "slug"]);
-  const find = async (q) => (await handle({ action: "search", q }, store, null)).body.results.map((r) => r.item);
-  assert.deepEqual(await find("sugr"), ["White Sugar 1 kg"]);
-  assert.deepEqual(await find("salt"), ["Rock Salt 1 kg"]);
-  assert.deepEqual(await find("jaggery"), []);
+  const seen = [];
+  const ai = (reply, items) => async (id, system) => { seen.push([id, system]); return { reply, items, ask_owner: false, topic: "" }; };
+  const ask = async (body, write) => (await handle({ action: "main", ...body }, store, write)).body;
+  // A good AI reply is passed on with the rows it picked.
+  let r = await ask({ message: "low price sugar" }, ai("Sugar is ₹45 at A.", [1]));
+  assert.equal(r.text, "Sugar is ₹45 at A.");
+  assert.deepEqual(r.offers.map((o) => [o.slug, o.item, o.price]), [["a", "White Sugar 1 kg", 45]]);
+  assert.equal(seen[0][0], "main");
+  assert.match(seen[0][1], /S1 A\. Open\./);
+  // An invented price never reaches the customer.
+  r = await ask({ message: "low price sugar" }, ai("Sugar is ₹10!", [0]));
+  assert.equal(r.text, "Here are the prices I found, cheapest first.");
+  assert.deepEqual(r.offers.map((o) => o.item), ["White Sugar 1 kg"]);
+  assert.match((await ask({ message: "hi how are you" }, async () => null)).text, /^Hello/);
+  // Only shops the phone says are near are used.
+  r = await ask({ message: "sugar", near: [], km: 5 }, async () => null);
+  assert.deepEqual(r.offers, []);
   store.listItems = async () => [item("Super Glue", 5), item("White Sugar", 48), item("Brown Sugar", 40), item("Toor Dal", 90)];
-  assert.deepEqual(await find("suger"), ["Brown Sugar 1 kg", "White Sugar 1 kg"]);
-  assert.deepEqual(await find("dhal"), ["Toor Dal 1 kg"]);
-  assert.deepEqual(await find("1"), []);
+  r = await ask({ message: "cheapest suger near me" }, async () => "busy");
+  assert.deepEqual(r.offers.map((o) => o.item), ["Brown Sugar 1 kg", "White Sugar 1 kg"]);
 });
