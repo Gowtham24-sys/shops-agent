@@ -63,10 +63,19 @@
       items.get(key).offers.push({ ...r, shop, d, days, old: days > FRESH_DAYS });
     }
     if (!items.size) return results.replaceChildren(h("p", {}, here ? `No shop within ${NEAR_KM} km has a price for this.` : "No shop has a price for this yet."));
-    // The same pack is compared with the same pack. Fresh prices come first, then the cheapest.
-    results.replaceChildren(...[...items.values()].sort((a, b) => b.offers.length - a.offers.length || a.name.localeCompare(b.name)).slice(0, 20).map((it) =>
-      h("section", { class: "card" }, h("h2", {}, it.name),
-        it.offers.sort((a, b) => a.old - b.old || a.price - b.price || (a.d ?? 1e9) - (b.d ?? 1e9)).map((o) => h("a", { class: "offer", href: chat(o.slug) },
+    // The same pack is compared with the same pack. Fresh prices come first, then the cheapest; the cheapest item is on top.
+    const order = (a, b) => a.old - b.old || a.price - b.price || (a.d ?? 1e9) - (b.d ?? 1e9);
+    const cards = [...items.values()];
+    for (const it of cards) it.offers.sort(order);
+    const verdict = ({ offers }) => {
+      if (offers.length < 2) return "Only one shop has this.";
+      const fresh = offers.filter((o) => !o.old);
+      if (fresh.length < 2) return "";
+      return fresh[0].price === fresh[fresh.length - 1].price ? `Same price in ${fresh.length} shops.` : `Lowest: ₹${fresh[0].price} at ${fresh[0].shop.name}`;
+    };
+    results.replaceChildren(...cards.sort((a, b) => order(a.offers[0], b.offers[0]) || a.name.localeCompare(b.name)).slice(0, 20).map((it) =>
+      h("section", { class: "card" }, h("h2", {}, it.name), h("p", { class: "open" }, verdict(it)),
+        it.offers.map((o) => h("a", { class: "offer", href: chat(o.slug) },
           h("span", {}, o.shop.name, h("small", { class: "mute" }, [far(o.d), o.old ? "Old price, please confirm with shop" : o.days < 1 ? "Updated today" : `Updated ${o.days} day${o.days > 1 ? "s" : ""} ago`, o.shop.closed && "Closed now"].filter(Boolean).join(" · "))),
           h("b", {}, "₹" + o.price))))));
   }

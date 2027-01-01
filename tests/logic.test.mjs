@@ -102,5 +102,8 @@ test("public list and price search", async () => {
   assert.deepEqual(await find("sugr"), ["White Sugar 1 kg"]);
   assert.deepEqual(await find("salt"), ["Rock Salt 1 kg"]);
   assert.deepEqual(await find("jaggery"), []);
+  store.listItems = async () => [item("Super Glue", 5), item("White Sugar", 48), item("Brown Sugar", 40), item("Toor Dal", 90)];
+  assert.deepEqual(await find("suger"), ["Brown Sugar 1 kg", "White Sugar 1 kg"]);
+  assert.deepEqual(await find("dhal"), ["Toor Dal 1 kg"]);
   assert.deepEqual(await find("1"), []);
 });

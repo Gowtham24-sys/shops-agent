@@ -152,7 +152,9 @@ export function matching<T extends Product>(items: T[], query: string): T[] {
   const asked = words(query);
   if (!asked.length) return [];
   const one = (w: string) => w.replace(/s$/, "");
-  for (const same of [(a: string, h: string) => one(a) === one(h), near]) {
+  // A spelling mistake usually keeps the first letters: "suger" is sugar, not super.
+  const close = (a: string, h: string) => a.slice(0, 3) === h.slice(0, 3) && near(a, h);
+  for (const same of [(a: string, h: string) => one(a) === one(h), close, near]) {
     for (const withCategory of [false, true]) {
       const hit = items.filter((p) => {
         const have = words(`${p.name} ${p.brand ?? ""} ${p.aliases.join(" ")} ${withCategory ? p.category : ""}`);
@@ -174,6 +176,7 @@ async function directory(input: any, store: Store, now: number) {
   if (!words(q).length) return ok({ results: [] });
   const slugs = new Map(shops.map((s) => [s.id, s.slug]));
   const found = matching(await store.listItems(shops.map((s) => s.id)), q).filter((p) => p.in_stock && p.price !== null && slugs.has(p.shop_id));
+  found.sort((a, b) => Number(a.price) - Number(b.price));
   return ok({ results: found.slice(0, 300).map((p) => ({ slug: slugs.get(p.shop_id), item: label(p), price: Number(p.price), updated_at: p.updated_at })) });
 }
 

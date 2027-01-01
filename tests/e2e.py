@@ -97,6 +97,8 @@ with sync_playwright() as p:
     c.screenshot(path="/tmp/shops.png")
     c.get_by_label("Search item").fill("sugar")
     expect(c.get_by_text("₹45", exact=True).first).to_be_visible(); expect(c.get_by_text("Updated today").first).to_be_visible()
+    expect(c.get_by_text("Only one shop has this.").first).to_be_visible()
+    assert c.locator("a.offer b").all_inner_texts()[0] == "₹45"
     c.screenshot(path="/tmp/search.png")
     c.get_by_role("button", name="Close").click()
     expect(c.get_by_text("Chat with all shops")).to_have_count(0)

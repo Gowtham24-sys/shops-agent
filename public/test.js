@@ -40,7 +40,11 @@
     for (const q of ["sugar", "suger"]) await check(`Lowest price search: "${q}"`, async () => {
       const { results } = await api({ action: "search", q });
       need(results.length, "No price found.");
-      return results.slice(0, 4).map((r) => `${r.item}: ₹${r.price}`).join("\n") + `\n${results.length} prices found`;
+      const wrong = results.filter((r) => !/sugar/i.test(r.item));
+      need(!wrong.length, "Wrong item shown: " + wrong[0]?.item);
+      need(results.every((r, i) => !i || results[i - 1].price <= r.price), "The cheapest price is not first.");
+      const names = new Map((await listed()).map((s) => [s.slug, s.name]));
+      return results.slice(0, 6).map((r) => `₹${r.price} · ${r.item} · ${names.get(r.slug)}`).join("\n") + `\n${results.length} prices found`;
     });
   }
 
