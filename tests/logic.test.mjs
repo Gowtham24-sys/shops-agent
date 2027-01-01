@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { handle, status, safeReply, retrieve, cheapest } from "../supabase/functions/chat/logic.ts";
+import { handle, status, safeReply, retrieve, cheapest, listTotals, listFrom } from "../supabase/functions/chat/logic.ts";
 import { encrypt, decrypt } from "../supabase/functions/chat/crypto.ts";
 
 const window = {};
@@ -190,9 +190,24 @@ test("only real push services, and only the owner can notify for a shop", async 
   assert.equal((await run({ action: "offer", text: "more" }, "a")).status, 429);
 });
 
-test("shopping list totals per shop are allowed, made-up totals are not", () => {
-  const rows = [{ name: "Sugar", size: "1 kg", price: 40, in_stock: true, shop_id: "A" }, { name: "Oil", size: "1 L", price: 150, in_stock: true, shop_id: "A" }, { name: "Sugar", size: "1 kg", price: 45, in_stock: true, shop_id: "B" }, { name: "Oil", size: "1 L", price: 160, in_stock: true, shop_id: "B" }].map((p) => ({ aliases: [], offer: null, ...p }));
-  const bill = [0, 1, 2, 3].map((item) => ({ item, qty: 1 }));
-  assert.ok(safeReply("1. Shop A - ₹190\n2. Shop B - ₹205\nYou save ₹15", { delivery: null, payment: null }, rows, "sugar, oil", bill));
-  assert.ok(!safeReply("Shop A - ₹180", { delivery: null, payment: null }, rows, "sugar, oil", bill));
+test("shopping list totals are added up by the code, with the same pack size in each shop", () => {
+  // The real case: the AI said both shops were 330. The saved prices say 334 and 431.
+  const row = (shop_id, name, size, price) => ({ shop_id, name, size, price, category: "x", aliases: [], offer: null, in_stock: true });
+  const items = [row("go", "Sulphur-free Sugar", "1 kg", 40), row("go", "White Sugar", "1 kg", 48), row("go", "Sunflower Oil Pouch (1 L)", "1 L", 206), row("go", "Sunflower Oil Pouch (500 ml)", "500 ml", 105), row("go", "Toor Dal (Unpolished)", "1 kg", 185),
+    row("sri", "White Sugar", "1 kg", 48), row("sri", "Sunflower Oil Pouch (1 L)", "1 L", 206), row("sri", "Sunflower Oil Pouch (500 ml)", "500 ml", 105), row("sri", "Toor dal", "1 kg", 80)];
+  const wants = listFrom("i want sugar, sunflower oil and toor dal. which shop is cheapest in total?");
+  assert.deepEqual(wants.map((w) => w.want), ["sugar", "sunflower oil", "toor dal"]);
+  assert.deepEqual(listTotals(items, wants).shops.map((s) => [s.id, s.total]), [["sri", 334], ["go", 431]]);
+  assert.equal(listTotals(items, listFrom("2 kg sugar and toor dal total")).shops.find((s) => s.id === "go").total, 265);
+  assert.deepEqual(listTotals(items, [{ want: "sugar" }, { want: "dragon fruit" }]).unknown, ["dragon fruit"]);
+});
+
+test("the main assistant shows the code's totals, whatever the AI wrote", async () => {
+  const shop = (id, name) => ({ id, slug: id, name, lat: 1, lng: 1, is_closed: false, open_time: null, close_time: null });
+  const row = (shop_id, name, price) => ({ shop_id, name, size: "1 kg", price, category: "x", aliases: [], offer: null, in_stock: true, updated_at: new Date().toISOString() });
+  const store = { listShops: async () => [shop("a", "Shop A"), shop("b", "Shop B")], listItems: async () => [row("a", "Sugar", 40), row("a", "Toor Dal", 100), row("b", "Sugar", 45), row("b", "Toor Dal", 80)] };
+  const ai = async () => ({ reply: "Both are ₹140", ask_owner: false, topic: "", items: [], bill: [], list: [{ want: "sugar", qty: 1 }, { want: "toor dal", qty: 1 }] });
+  const out = await handle({ action: "main", message: "sugar and toor dal" }, store, ai);
+  assert.match(out.body.text, /1\. Shop B - ₹125\n2\. Shop A - ₹140/);
+  assert.equal(out.body.offers.reduce((s, o) => s + o.price, 0), 125);
 });

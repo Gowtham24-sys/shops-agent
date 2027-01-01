@@ -69,6 +69,10 @@
         need(!/sugar|suger/.test(message) || r.offers.some((o) => /sugar/i.test(o.item)), "No sugar price shown.\n" + r.text);
         const cheap = r.offers.filter((o) => /sugar/i.test(o.item));
         need(!/low price/.test(message) || (cheap.length <= 3 && cheap.every((o, i) => !i || cheap[i - 1].price <= o.price)), "More than 3 prices, or the cheapest is not first.");
+        if (/total/.test(message)) {
+          need(r.totals?.length, "No total was worked out.\n" + r.text);
+          need(r.offers.reduce((sum, o) => sum + o.price, 0) === r.totals[0].total, "The total does not match the prices.\n" + r.text);
+        }
         const names = new Map((await listed()).map((s) => [s.slug, s.name]));
         need(!/rice/.test(message) || r.text.trim().split("\n").length > 1, "Prices are not one per line.\n" + r.text);
         return [r.text, ...r.offers.slice(0, 5).map((o) => `₹${o.price} · ${o.item} · ${names.get(o.slug)}`)].join("\n");
