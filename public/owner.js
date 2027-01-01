@@ -112,7 +112,7 @@
     const history = chatLog.slice(-7, -1).map((m) => ({ me: m.me, text: m.text }));
     const waitingNote = h("div", { class: "msg typing" }, "Thinking…");
     chatBox?.append(waitingNote);
-    const { data } = await sb.functions.invoke("owner-ai", { body: { text, history } });
+    const { data } = await sb.functions.invoke("owner-ai", { body: { text, history, lang: window.LANG } });
     waitingNote.remove();
     const ops = ["price", "out", "in", "offer", "nooffer", "add"];
     const ai = (data?.commands || []).filter((c) => ops.includes(c.op) && typeof c.query === "string" && (!["price", "add"].includes(c.op) || typeof c.price === "number"))

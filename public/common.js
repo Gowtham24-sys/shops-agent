@@ -54,7 +54,7 @@ window.listen = (onText, onState) => {
   const R = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!R) return false;
   const r = new R();
-  r.lang = "en-IN";
+  r.lang = window.SPEECH || "en-IN";
   r.onresult = (e) => onText(e.results[0][0].transcript);
   r.onend = () => onState?.(false);
   r.onerror = () => onState?.(false);
@@ -180,9 +180,13 @@ window.voiceCall = (name, ask) => {
     if (!live) return;
     stopRec();
     const mine = ++turn;
-    const words = text.replace(/₹\s?([\d,.]+)/g, "$1 rupees").replace(/[\p{Extended_Pictographic}*_#]/gu, "").replace(/^\s*\d+\.\s/gm, "").replace(/\s-\s/g, ", ");
+    box.querySelector(".novoice")?.remove();
+    const said = window.t ? t(text) : text;
+    const words = said.replace(/₹\s?([\d,.]+)/g, `$1 ${window.RUPEES || "rupees"}`).replace(/[\p{Extended_Pictographic}*_#]/gu, "").replace(/^\s*\d+\.\s/gm, "").replace(/\s-\s/g, ", ");
     const u = new SpeechSynthesisUtterance(words);
-    u.lang = "en-IN";
+    u.lang = window.SPEECH || "en-IN";
+    const voices = voice.getVoices?.() || [];
+    if (voices.length && !voices.some((v) => v.lang.toLowerCase().startsWith(u.lang.slice(0, 2)))) state.after(h("p", { class: "mute novoice" }, "This phone has no voice for this language. Read the answer on screen."));
     let timer;
     const done = () => { clearTimeout(timer); if (live && mine === turn) listenNow(); };
     u.onend = u.onerror = done;
@@ -196,7 +200,7 @@ window.voiceCall = (name, ask) => {
     stopRec(); turn++;
     const r = rec = new R();
     let got = "";
-    r.lang = "en-IN";
+    r.lang = window.SPEECH || "en-IN";
     r.onresult = (e) => { got = e.results[0][0].transcript; };
     r.onerror = (e) => { if (e.error === "not-allowed") { quiet = 9; show("Allow the microphone, then tap to speak."); } };
     r.onend = async () => {

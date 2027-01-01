@@ -80,6 +80,27 @@
     }
   }
 
+  async function languageChecks() {
+    for (const [lang, name, script, message] of [["kn", "Kannada", /[\u0C80-\u0CFF]/, "ಸಕ್ಕರೆ ಬೆಲೆ ಎಷ್ಟು?"], ["ta", "Tamil", /[\u0B80-\u0BFF]/, "sugar enna vilai?"], ["te", "Telugu", /[\u0C00-\u0C7F]/, "sugar entha?"]]) {
+      await check(`${name}: shop chat replies in ${name}`, async () => {
+        const r = await api({ slug: shop.slug, token: crypto.randomUUID(), action: "ask", message, lang });
+        need(script.test(r.text), "The reply is not in " + name + ".\n" + r.text);
+        return message + "\n" + r.text;
+      });
+    }
+    await check("Telugu: owner speaks to change a price", async () => {
+      const { data, error } = await sb.functions.invoke("owner-ai", { body: { text: "చక్కెర ధర 45 పెట్టు", lang: "te" } });
+      need(!error && data?.ai !== false, "The AI did not answer.");
+      need((data.commands || []).some((c) => c.price === 45), "The price 45 was not understood.");
+      return "Understood. Nothing was changed.\n" + (data.reply || "");
+    });
+    await check("Voices on this phone", async () => {
+      const voices = window.speechSynthesis?.getVoices() || [];
+      const have = [["Kannada", "kn"], ["Tamil", "ta"], ["Telugu", "te"]].map(([n, c]) => `${n}: ${voices.some((v) => v.lang.startsWith(c)) ? "yes" : "no voice found"}`);
+      return have.join("\n");
+    });
+  }
+
   async function photoCheck() {
     await check("Shop photo: add, show in list, remove", async () => {
       const canvas = h("canvas", { width: 40, height: 30 });
@@ -145,7 +166,7 @@
     button.disabled = true; button.textContent = "Testing… wait about a minute";
     out.replaceChildren(); summary.textContent = ""; passed = failed = 0;
     await publicChecks();
-    if (shop) { await photoCheck(); await moneyCheck(); await customerChecks(); await ownerChecks(); }
+    if (shop) { await photoCheck(); await moneyCheck(); await customerChecks(); await ownerChecks(); await languageChecks(); }
     summary.textContent = `${passed} passed, ${failed} failed`;
     button.textContent = "Run again"; button.disabled = false;
   } }, "Run all tests");
@@ -154,6 +175,7 @@
     !shop && h("div", { class: "card warn" }, h("p", {}, "You are not signed in, so only customer pages are tested. For all tests, sign in as owner and open this page again."), h("a", { class: "button", href: "./" }, "Sign in")),
     h("p", {}, "Your items and prices are not changed. A test question may appear in your questions list."), button, summary, out,
     h("div", { class: "card" }, h("h2", {}, "Check these by hand"),
+      h("p", {}, "Language: tap 🌐 at the top of any screen and pick ಕನ್ನಡ, தமிழ் or తెలుగు. Read the screens and tell us any wrong word."),
       h("p", {}, "0. In your shop chat, tap 📞. The AI should greet you aloud; ask for a price and listen."),
       h("p", {}, "1. On the shops page, tap “Show shops near me”. The map should show; try Maximise and the distance list."),
       h("p", {}, "2. In a shop chat, tap Install. Open the app from your home screen: the shop list should open."),

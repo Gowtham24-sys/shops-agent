@@ -161,7 +161,7 @@
     const typing = h("div", { class: "msg typing" }, "Typing…");
     log.append(typing); typing.scrollIntoView?.({ block: "nearest" });
     try {
-      const r = await api({ action: "main", message, history, near: here ? within().map((s) => s.slug) : null, km: radius });
+      const r = await api({ action: "main", message, lang: window.LANG, history, near: here ? within().map((s) => s.slug) : null, km: radius });
       typing.remove(); add({ text: r.text, offers: r.offers });
     } catch { typing.remove(); add({ text: "Could not send. Please try again." }); }
     busy = false;

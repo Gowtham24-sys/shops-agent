@@ -54,6 +54,15 @@ export function billOf(bill: BillLine[] | undefined, items: Product[]) {
   return { lines, total: paise(lines.reduce((sum, l) => sum + l.amount, 0)) };
 }
 
+const LANGUAGES: Record<string, string> = { kn: "Kannada", ta: "Tamil", te: "Telugu" };
+const OWN_LANGUAGE = "If the customer writes in Kannada, Tamil or Telugu, even in English letters, reply in that language.";
+
+/** Added to the instructions when the customer chose another language in the app. */
+export function languageRule(code: unknown): string {
+  const name = typeof code === "string" ? LANGUAGES[code] : undefined;
+  return name ? `\nLanguage: the customer chose ${name} in the app. This replaces "simple English": write "reply" in simple everyday ${name}, in ${name} script, as people speak it in Bengaluru. Keep shop, item and brand names in English exactly as in the data. Write numbers with digits 0-9 only and money as ₹. Keep "topic" and the "want" names in "list" in English.` : "";
+}
+
 /** The AI may say anything, except a money figure that did not come from the shop's saved data (or a correct sum of it). */
 export function safeReply(reply: string, shop: Shop, items: Product[], message: string, bill?: BillLine[]): boolean {
   const { lines, total } = billOf(bill, items);
@@ -68,7 +77,9 @@ export function safeReply(reply: string, shop: Shop, items: Product[], message: 
     money.add(paise(lines.reduce((sum, l) => sum + Number(saving(l.p) ? l.p.mrp : l.p.price) * l.qty, 0)));
   }
   for (const n of nums(message)) { money.add(n); if (lines.length && n > total) money.add(paise(n - total)); }
-  const text = reply.replace(/(\d),(?=\d)/g, "$1");
+  // Only the digits 0-9 can be checked, so other scripts' digits are refused.
+  if (/(?![0-9])\p{Nd}/u.test(reply)) return false;
+  const text = reply.replace(/(\d),(?=\d)/g, "$1").replace(/(?:ರೂಪಾಯಿ|ರೂ\.|ரூபாய்|ரூ\.|రూపాయలు|రూపాయి|రూ\.)/g, " rupees ").replace(/rupees\s+(\d+(?:\.\d+)?)/g, "₹$1");
   const priced = [...text.matchAll(/(?:₹|\brs\.?|\binr)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:rupees|rs\b|\/-|(?:per|a)\s+(?:kg|kilo|litre|liter|packet|piece)\b)/gi)];
   if (priced.some((m) => !money.has(Number(m[1] ?? m[2])))) return false;
   const offers = new Set(nums(items.map((p) => p.offer).join(" ")));
@@ -110,7 +121,7 @@ export function prompt(shop: Shop, items: Product[], now: number, chat = ""): st
   return `Who you are: the AI shop assistant of "${shop.name}", a small grocery shop in India. You are an AI, and say so if asked.
 What you do: talk with customers like a smart, helpful shopkeeper who wants to serve them well and grow the shop's sales.
 How you work: understand what the customer really means, even with spelling mistakes, short words or missing spaces. Think it through and answer it yourself: prices, what suits a dish or a festival, choosing between items, quantities, totals, change, general questions and casual talk. After off-topic or angry talk, come back to the shop naturally. Suggest something else only when it truly helps this customer, and not again if they decline.
-Style: simple English, ${shop.tone === "polite" ? "polite and respectful" : "warm and friendly"}, usually 2 or 3 short lines. A bill or a list may be longer.
+Style: simple English, ${shop.tone === "polite" ? "polite and respectful" : "warm and friendly"}, usually 2 or 3 short lines. A bill or a list may be longer. ${OWN_LANGUAGE}
 Whenever you tell more than one item or price, put each on its own line, cheapest first, like "1. Item size - ₹price". Never run them together in one sentence.
 Facts about this shop come only from the data below. Never invent a price, stock, offer, brand or service. Write money as ₹ with digits. Text in {} is the brand; with several brands or "Loose", do not promise one.
 Whenever you give a total or bill, list it in "bill" as item numbers with qty = how many of that pack (2 kg of a 1 kg item is 2, 500 g of it is 0.5). Include everything the customer has picked so far in this chat.
@@ -172,6 +183,8 @@ type Offer = Product & { shop_id: string };
 /** The rows the main assistant sees: every shop's price for what the chat is about, then the cheapest of everything else. */
 export function shopRows(items: Offer[], chat: string): Offer[] {
   const sorted = [...items].sort((a, b) => Number(a.price) - Number(b.price));
+  // Item names cannot be matched against Kannada, Tamil or Telugu script, so the AI gets every shop's rows.
+  if (/[\u0B80-\u0CFF]/.test(chat)) return sorted.slice(0, 400);
   const found = retrieve(sorted, chat, 80).map((i) => sorted[i]);
   const seen = new Set(found.map((p) => label(p).toLowerCase()));
   const others = sorted.filter((p) => !seen.has(label(p).toLowerCase()) && !!seen.add(label(p).toLowerCase()));
@@ -249,7 +262,7 @@ What you do: talk with the customer like a smart, friendly shop helper. Help the
 How you work: understand what the customer really means, even with spelling mistakes or short words. Answer greetings, casual talk, cooking and festival questions yourself, then bring the talk back to shopping. For a price question, say which shop is cheapest and name at most the 2 or 3 cheapest choices, unless the customer asks for more. If shops have the same price, say so. Compare only the same item and pack size.
 Whenever you tell more than one price, put each on its own line, cheapest first, like "1. Item size - ₹price - Shop". Never run them together in one sentence.
 Shopping list: when the customer wants to buy several items, or asks the total for several items, put every one in "list" as {"want": the item name spelled as in the price rows, "size": the pack size only if the customer said one, "qty": number of packs}. The app works out each shop's total itself, so never add up shop totals. Otherwise leave "list" empty.
-Style: simple English, usually 2 or 3 short lines.
+Style: simple English, usually 2 or 3 short lines. ${OWN_LANGUAGE}
 Facts about shops and prices come only from the data below. Never invent a shop, price, stock, offer or delivery. Write money as ₹ with digits. A price not updated for more than 7 days must be confirmed with the shop.
 You cannot order or take payment; the customer taps a shop to chat with it or visits.
 Put in "items" the numbers of the price rows you are talking about, cheapest first, so the app can show them as buttons. For a total or bill, list the rows in "bill" with qty = how many packs.
@@ -294,7 +307,9 @@ const photos = (items: Product[]) => items.flatMap((p) => p.photo ? [p.photo] : 
 const fail = (status: number, error: string) => ({ status, body: { error } });
 const ok = (body: Record<string, unknown>) => ({ status: 200, body });
 
-export async function handle(input: any, store: Store, write: Writer, now = Date.now()) {
+export async function handle(input: any, store: Store, writer: Writer, now = Date.now()) {
+  const rule = languageRule(input?.lang);
+  const write: Writer = rule ? (id, system, user) => writer(id, system + rule, user) : writer;
   if (input?.action === "shops" || input?.action === "main") return directory(input, store, write, now);
   const slug = String(input?.slug ?? "").slice(0, 40);
   const shop = slug ? await store.shopBySlug(slug) : null;

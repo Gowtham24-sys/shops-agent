@@ -8,7 +8,7 @@
   state ||= { token: uuid(), log: [], waiting: [] };
   const save = () => remember("chat:" + slug, JSON.stringify({ ...state, log: state.log.slice(-40) }));
   const api = async (body) => {
-    const r = await fetch(CONFIG.SUPABASE_URL + "/functions/v1/chat", { method: "POST", headers: { "content-type": "application/json", apikey: CONFIG.SUPABASE_KEY }, body: JSON.stringify({ slug, token: state.token, ...body }) });
+    const r = await fetch(CONFIG.SUPABASE_URL + "/functions/v1/chat", { method: "POST", headers: { "content-type": "application/json", apikey: CONFIG.SUPABASE_KEY }, body: JSON.stringify({ slug, token: state.token, lang: window.LANG, ...body }) });
     if (!r.ok) throw new Error(r.status);
     return r.json();
   };
