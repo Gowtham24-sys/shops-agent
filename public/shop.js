@@ -17,8 +17,12 @@
   let busy = false, log;
   const bubble = (m) => h("div", { class: "msg " + (m.me ? "me" : "") }, m.text,
     (m.photos || []).map((path) => h("img", { class: "photo", alt: "Item photo", src: photoUrl(path) })),
-    (m.confirm || []).map((id) => h("button", { class: "alt small", onclick: () => send({ confirm: id }, "Confirm with owner") }, "Confirm with owner")));
-  const add = (m) => { state.log.push(m); save(); log.append(bubble(m)); scrollTo(0, document.body.scrollHeight); };
+    (m.confirm?.length || m.updated) && h("div", { class: "foot" },
+      m.confirm?.length > 0 && h("button", { type: "button", onclick: () => send({ confirm: m.confirm }, "Confirm with owner") }, "Confirm with owner"),
+      m.updated && h("small", {}, when(m.updated))));
+  // Only the newest answer keeps its "Confirm with owner".
+  const oneConfirm = () => [...log.querySelectorAll(".foot button")].slice(0, -1).forEach((b) => b.remove());
+  const add = (m) => { state.log.push(m); save(); log.append(bubble(m)); oneConfirm(); scrollTo(0, document.body.scrollHeight); };
   async function send(body, shown) {
     if (busy) return;
     busy = true;
@@ -30,7 +34,7 @@
       const r = await api({ action: "ask", history, ...body });
       typing.remove();
       if (r.type === "waiting") state.waiting.push(r.question_id);
-      add({ text: r.text, confirm: r.product_ids, photos: r.photos });
+      add({ text: r.text, confirm: r.product_ids, photos: r.photos, updated: r.updated });
     } catch { typing.remove(); add({ text: "Could not send. Please try again." }); }
     busy = false;
   }
@@ -58,5 +62,5 @@
         log, h("p", { class: "mute" }, h("a", { href: "privacy.html" }, "Privacy"))),
       h("div", { class: "bar" }, h("form", { onsubmit: (e) => { e.preventDefault(); const m = input.value.trim(); if (m) { input.value = ""; send({ message: m }, m); } } }, input, h("button", {}, "Send"))));
   }
-  render(); setInterval(poll, window.POLL_MS || 4000);
+  render(); oneConfirm(); setInterval(poll, window.POLL_MS || 4000);
 })();

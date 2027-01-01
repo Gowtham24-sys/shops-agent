@@ -44,6 +44,8 @@
         history.push({ me: true, text: message }, { me: false, text: r.text });
         need(!/a little busy/.test(r.text), r.text);
         need(!/sugar|suger/.test(message) || r.offers.some((o) => /sugar/i.test(o.item)), "No sugar price shown.\n" + r.text);
+        const cheap = r.offers.filter((o) => /sugar/i.test(o.item));
+        need(!/low price/.test(message) || (cheap.length <= 3 && cheap.every((o, i) => !i || cheap[i - 1].price <= o.price)), "More than 3 prices, or the cheapest is not first.");
         const names = new Map((await listed()).map((s) => [s.slug, s.name]));
         return [r.text, ...r.offers.slice(0, 5).map((o) => `₹${o.price} · ${o.item} · ${names.get(o.slug)}`)].join("\n");
       });
@@ -79,7 +81,8 @@
         const text = body.text + (body.type === "waiting" ? "\n[sent to owner]" : "");
         history.push({ me: true, text: message }, { me: false, text });
         need(!/a little busy/.test(text), text);
-        return text;
+        if (body.type !== "waiting" && (body.product_ids?.length || /total/i.test(message))) need(body.updated, "The updated time is missing.");
+        return text + (body.updated ? "\n" + when(body.updated) : "");
       });
     }
   }

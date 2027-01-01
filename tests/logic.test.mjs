@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { handle, status, safeReply, retrieve } from "../supabase/functions/chat/logic.ts";
+import { handle, status, safeReply, retrieve, cheapest } from "../supabase/functions/chat/logic.ts";
 import { encrypt, decrypt } from "../supabase/functions/chat/crypto.ts";
 
 const window = {};
@@ -118,4 +118,18 @@ test("public list and main assistant", async () => {
   store.listItems = async () => [item("Super Glue", 5), item("White Sugar", 48), item("Brown Sugar", 40), item("Toor Dal", 90)];
   r = await ask({ message: "cheapest suger near me" }, async () => "busy");
   assert.deepEqual(r.offers.map((o) => o.item), ["Brown Sugar 1 kg", "White Sugar 1 kg"]);
+});
+
+test("3 cheapest by default, more when asked; one confirm for several items", async () => {
+  const many = [1, 2, 3, 4, 5].map((n) => P(String(n), "Sugar " + n, "Sugar and salt", "1 kg", 60 - n));
+  assert.deepEqual(cheapest(many, "low price sugar").map((p) => p.price), [55, 56, 57]);
+  assert.equal(cheapest(many, "show all sugar").length, 5);
+  assert.equal(cheapest([...many, P("t", "Tea", "Beverages", "100 g", 70)], "for tea").length, 4);
+  const asked = [];
+  const store = { shopBySlug: async () => shop, products: async () => items, questionCounts: async () => ({ open: 0, today: 0 }), addQuestion: async (q) => (asked.push(q), "q1") };
+  const token = "00000000-0000-4000-8000-000000000001";
+  await handle({ slug: "a", token, action: "ask", confirm: ["1", "4"] }, store, async () => null, at("10:00"));
+  assert.equal(asked[0].question, "Please confirm price and stock: Bullet rice 1 kg, Sugar 1 kg");
+  const r = await handle({ slug: "a", token, action: "ask", message: "sugar price" }, store, async () => ({ reply: "Sugar is ₹45.", ask_owner: false, topic: "", items: [3] }), at("10:00"));
+  assert.equal(r.body.updated, "2026-12-30T05:00:00Z");
 });

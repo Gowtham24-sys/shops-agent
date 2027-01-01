@@ -24,6 +24,10 @@ window.installBanner = () => {
     h("button", { type: "button", class: "alt", "aria-label": "Close", onclick: () => { remember("noBanner", today); strip.remove(); } }, "✕"));
   return strip;
 };
+window.when = (iso) => {
+  const d = new Date(iso), time = d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+  return "Updated " + (d.toDateString() === new Date().toDateString() ? "today" : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })) + ", " + time;
+};
 window.remember = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } };
 
 // Voice to text (Chrome). Returns false when the phone's browser cannot do it.
