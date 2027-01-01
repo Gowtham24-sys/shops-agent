@@ -132,7 +132,7 @@
     const input = field({ placeholder: "Type a price or change…", maxlength: 500 });
     const send = () => { const v = input.value.trim(); if (v) { input.value = ""; command(v); } };
     const qbox = h("div", {}, h("p", { class: "mute none" }, "No questions waiting."));
-    const asked = h("div", {});
+    const asked = h("div", {}), chats = h("div", {}, h("p", { class: "mute" }, "No customer is chatting now."));
     const confirmed = products.length ? Math.max(...products.map((p) => Date.parse(p.updated_at))) : 0;
     const hasKey = must(await sb.rpc("has_own_key"));
     // append() would print "false" for a hidden card, so those are left out.
@@ -141,14 +141,15 @@
       !hasKey && Date.now() - Date.parse(shop.created_at) > 2 * 86400000 && h("div", { class: "card warn" }, "Add your own AI key in the Shop tab to get your own AI limit."),
       card("Update by talking", chatBox, h("form", { class: "say", onsubmit: (e) => { e.preventDefault(); send(); } }, input, h("button", {}, "Send"), mic(command)),
         btn("Set manually", () => { tab = "items"; view = "mine"; return render(); }, "alt wide")),
+      card("Live chats", chats),
       card("Customer questions", qbox),
       await alertsCard(),
       offerCard(),
       products.length > 0 && card("Prices still correct?", h("p", { class: "mute" }, "Last update: " + new Date(confirmed).toLocaleDateString("en-GB", { day: "numeric", month: "short" })),
         btn("Yes, all same today", async () => { must(await sb.rpc("confirm_prices")); await load(); toast("Customers now see today's date"); })),
       card("Customers asked for", asked)].filter(Boolean));
-    const refresh = () => questionList(qbox, asked).catch(() => { });
-    await refresh(); timer = setInterval(refresh, window.POLL_MS || 5000);
+    const refresh = () => { questionList(qbox, asked).catch(() => { }); chatList(chats).catch(() => { }); };
+    refresh(); timer = setInterval(refresh, window.POLL_MS || 5000);
   }
 
   async function alertsCard() {
@@ -173,6 +174,58 @@
         try { const r = await ownerPush({ action: "offer", text: text.value }); text.value = ""; toast(r.sent ? `Sent to ${r.sent} phone${r.sent > 1 ? "s" : ""}` : "Saved. Customers see it in the app."); }
         catch (e) { toast(e.message); }
       }));
+  }
+
+  // ---------- live chats: see a customer's chat and step in ----------
+  const recentLines = async (token) => {
+    let q = sb.from("chat_lines").select("id,chat_token,who,text,created_at").eq("shop_id", shop.id);
+    if (token) q = q.eq("chat_token", token);
+    return must(await q.order("id", { ascending: false }).limit(200)).sort((a, b) => a.created_at.localeCompare(b.created_at));
+  };
+  let seen = null;
+  async function chatList(box) {
+    const since = new Date(Date.now() - 30 * 60000).toISOString();
+    const chats = must(await sb.from("chats").select("chat_token,last_at").eq("shop_id", shop.id).gte("last_at", since).order("last_at", { ascending: false }).limit(20));
+    const lines = chats.length ? await recentLines() : [];
+    const tokens = chats.map((c) => c.chat_token);
+    if (seen && tokens.some((t) => !seen.has(t))) { toast("A customer is chatting"); beep(); navigator.vibrate?.(200); }
+    seen = new Set([...(seen || []), ...tokens]);
+    box.replaceChildren(...(chats.length ? chats.map((c) => {
+      const last = [...lines].reverse().find((l) => l.chat_token === c.chat_token && l.who === "c");
+      return h("div", { class: "entry" }, h("span", { "data-raw": "" }, last?.text || "…"), btn("Open chat", () => openChat(c.chat_token), "alt small"));
+    }) : [h("p", { class: "mute" }, "No customer is chatting now.")]));
+  }
+  function openChat(token) {
+    const list = h("div", { class: "chat tall" }), foot = h("div");
+    let clock, shown = "", joined = null;
+    const close = () => { clearInterval(clock); panel.remove(); };
+    const panel = h("div", { class: "sheet", role: "dialog", "aria-label": "Customer chat" },
+      h("div", { class: "sheethead" }, h("b", {}, "Customer chat"), h("button", { type: "button", class: "alt small", onclick: close }, "✕ Close")), list, foot);
+    const speak = async (text) => { must(await sb.from("chat_lines").insert({ shop_id: shop.id, chat_token: token, who: "o", text })); await draw(); };
+    const input = field({ placeholder: "Your message", maxlength: 500 });
+    const send = async () => { const v = input.value.trim(); if (v) { input.value = ""; await speak(v); } };
+    const reply = h("div", {}, h("form", { class: "say", onsubmit: (e) => { e.preventDefault(); send(); } }, input, h("button", {}, "Send"), mic((v) => { input.value = v; })),
+      btn("Leave, let AI answer", async () => {
+        await speak("The shop owner has left. The AI assistant will help you now.");
+        must(await sb.from("chats").update({ live_until: null }).eq("shop_id", shop.id).eq("chat_token", token));
+        close();
+      }, "alt wide"));
+    const join = h("div", {}, h("p", { class: "mute" }, "While you are in the chat, the AI stays quiet."), btn("Join this chat", () => speak("The shop owner has joined the chat."), "wide"));
+    async function draw() {
+      const lines = await recentLines(token);
+      const chat = must(await sb.from("chats").select("live_until").eq("shop_id", shop.id).eq("chat_token", token).maybeSingle());
+      const now = !!chat?.live_until && Date.parse(chat.live_until) > Date.now();
+      // The typing box is only swapped when joining or leaving, so a half-typed message stays.
+      if (now !== joined) { joined = now; foot.replaceChildren(now ? reply : join); }
+      const key = lines.map((l) => l.id).join();
+      if (key === shown) return;
+      shown = key;
+      list.replaceChildren(...lines.map((l) => h("div", { class: "msg " + (l.who === "o" ? "me" : l.who === "a" ? "ai" : ""), "data-raw": "" }, (l.who === "a" ? "🤖 " : "") + l.text)));
+      list.scrollTop = list.scrollHeight;
+    }
+    document.body.append(panel);
+    const safely = () => { if (!panel.isConnected) return clearInterval(clock); draw().catch(() => { }); };
+    safely(); clock = setInterval(safely, window.POLL_MS || 3000);
   }
 
   let waiting = null;

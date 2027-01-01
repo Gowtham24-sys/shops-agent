@@ -16,6 +16,7 @@
   try { info = await api({ action: "info" }); } catch { app.replaceChildren(h("main", {}, h("div", { class: "card" }, "Shop not found."))); return; }
 
   let busy = false, log, call;
+  const OWNER_NOTES = ["The shop owner has joined the chat.", "The shop owner has left. The AI assistant will help you now."];
   const bubble = (m) => h("div", { class: "msg " + (m.me ? "me" : "") }, m.text,
     (m.photos || []).map((path) => h("img", { class: "photo", alt: "Item photo", src: photoUrl(path) })),
     (m.confirm?.length || m.updated) && h("div", { class: "foot" },
@@ -34,6 +35,9 @@
     try {
       const r = await api({ action: "ask", history, ...body });
       typing.remove();
+      state.lastAt = Date.now();
+      // The owner is in the chat: their answer comes by itself.
+      if (r.type === "live") { state.live = true; save(); busy = false; return "I have sent that to the shop owner."; }
       if (r.type === "waiting") {
         state.waiting.push(r.question_id);
         saveQuestion({ id: r.question_id, slug, shop: info.name, token: state.token, q: shown === "Confirm with owner" || shown === "Wrong price?" ? `${shown} (${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" })})` : shown, answer: null });
@@ -46,16 +50,33 @@
     } catch { typing.remove(); add({ text: "Could not send. Please try again." }); }
     busy = false;
   }
+  let tick = 0, polling = false;
   async function poll() {
-    if (!state.waiting.length) return;
+    // Quick while the owner is in, slower for ten minutes after a message, otherwise not at all.
+    const recent = Date.now() - (state.lastAt || 0) < 10 * 60000;
+    if (polling || document.hidden || !(state.waiting.length || state.live || recent)) return;
+    if (!state.live && !state.waiting.length && tick++ % 3) return;
+    polling = true;
+    const chat = state.token;
     try {
-      const { replies } = await api({ action: "poll" });
+      const { replies, lines = [], live } = await api({ action: "poll", after: state.after || 0 });
+      // "End chat" may have been pressed while this was on the way.
+      if (chat !== state.token) throw new Error("old chat");
+      state.live = live;
+      for (const line of lines) {
+        if (line.id <= (state.after || 0)) continue;
+        state.after = line.id; state.lastAt = Date.now();
+        const text = OWNER_NOTES.includes(line.text) ? line.text : "Shop owner: " + line.text;
+        add({ text }); call?.say(text);
+      }
+      save();
       for (const q of replies) {
         if (!state.waiting.includes(q.id)) continue;
         if (q.answer) { state.waiting = state.waiting.filter((i) => i !== q.id); const kept = myQuestions().find((x) => x.id === q.id); if (kept) saveQuestion({ ...kept, answer: q.answer }); add({ text: "Shop owner: " + q.answer }); call?.say("The shop owner says: " + q.answer); }
         else if (q.expired && !(state.told ||= []).includes(q.id)) { state.told.push(q.id); add({ text: "Not confirmed yet. Please call or visit the shop." }); }
       }
     } catch { }
+    polling = false;
   }
   // Offer a notification for the owner's reply, right when the customer is waiting for one.
   function offerAlerts() {
@@ -95,7 +116,7 @@
       h("header", {}, h("a", { class: "back", href: "shops.html", "aria-label": "All shops" }, "‹"), h("b", {}, info.name, h("small", {}, info.hours ? "Open " + info.hours : "AI assistant")), star, h("button", { class: "alt", id: "end", onclick: endChat }, "End chat")),
       h("main", {}, info.closed && h("div", { class: "card warn" }, info.closed),
         h("p", {}, info.items.map((n) => h("button", { class: "alt small", onclick: () => send({ message: n + " price?" }, n + " price?") }, n))),
-        log, h("p", { class: "mute" }, h("a", { href: "privacy.html" }, "Privacy"))),
+        log, h("p", { class: "mute" }, "The shop owner can see this chat and may join. ", h("a", { href: "privacy.html" }, "Privacy"))),
       h("button", { type: "button", class: "corner", onclick: priceList }, "📋 Price list"),
       h("div", { class: "bar" }, h("form", { onsubmit: (e) => { e.preventDefault(); const m = input.value.trim(); if (m) { input.value = ""; send({ message: m }, m); } } },
         h("button", { type: "button", class: "side", "aria-label": "Voice call with the assistant", onclick: () => { call?.end(); call = voiceCall(info.name, (t) => send({ message: t }, t)); } }, "📞"),

@@ -13,6 +13,13 @@ export interface Store {
   questionCounts(shopId: string, token: string): Promise<{ open: number; today: number }>;
   addQuestion(q: { shop_id: string; chat_token: string; question: string; product_id: string | null; topic: string | null }): Promise<string>;
   questions(shopId: string, token: string): Promise<Question[]>;
+  /** Recent chats, so the owner can step in. */
+  chat?: {
+    /** Saves a line; true while the owner is in this chat. */
+    add(shopId: string, token: string, who: "c" | "a", text: string): Promise<boolean>;
+    /** The owner's lines after this one. */
+    since(shopId: string, token: string, after: number): Promise<{ live: boolean; lines: { id: number; text: string }[] }>;
+  };
 }
 export type Turn = { me: boolean; text: string };
 export type BillLine = { item: number; qty: number };
@@ -328,10 +335,22 @@ export async function handle(input: any, store: Store, writer: Writer, now = Dat
   if (!UUID.test(token)) return fail(400, "bad chat id");
   if (input.action === "poll") {
     const rows = await store.questions(shop.id, token);
-    return ok({ replies: rows.map((q) => ({ id: q.id, answer: q.answer, expired: !q.answer && now - Date.parse(q.created_at) > WAIT_MS })) });
+    const owner = await store.chat?.since(shop.id, token, Number(input.after) || 0).catch(() => null);
+    return ok({ replies: rows.map((q) => ({ id: q.id, answer: q.answer, expired: !q.answer && now - Date.parse(q.created_at) > WAIT_MS })), live: !!owner?.live, lines: owner?.lines ?? [] });
   }
   if (input.action !== "ask") return fail(400, "unknown action");
 
+  // Typed messages are kept for the owner. A failure here must never stop the chat.
+  const typed = input.confirm || input.report ? "" : String(input.message ?? "").trim().slice(0, 500);
+  // While the owner is in the chat, the AI says nothing.
+  if (typed && await store.chat?.add(shop.id, token, "c", typed).catch(() => false)) return ok({ type: "live", text: "" });
+  const out = await ask(input, shop, token, state, store, write, now);
+  if (typed && out.status === 200) await store.chat?.add(shop.id, token, "a", String((out.body as { text?: string }).text ?? "").slice(0, 2000)).catch(() => false);
+  return out;
+}
+
+/** One customer message to a shop's AI agent. */
+async function ask(input: any, shop: Shop, token: string, state: { note: string }, store: Store, write: Writer, now: number) {
   const items = await store.products(shop.id);
   const closed = (text: string) => state.note ? `${text}\n${state.note}` : text;
   const askOwner = async (question: string, product_id: string | null, topic: string | null, text?: string) => {

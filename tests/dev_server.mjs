@@ -8,7 +8,16 @@ import { handle } from "../supabase/functions/chat/logic.ts";
 import { handlePush } from "../supabase/functions/push/actions.ts";
 
 const root = new URL("../public/", import.meta.url).pathname;
-const db = { shops: [], products: [], questions: [], money_entries: [], offers: [], subs: [] };
+const db = { shops: [], products: [], questions: [], money_entries: [], offers: [], subs: [], chats: [], chat_lines: [] };
+const live = (c) => !!c?.live_until && Date.parse(c.live_until) > Date.now();
+const theChat = (sid, t) => db.chats.find((c) => c.shop_id === sid && c.chat_token === t);
+function addLine(l) {
+  let c = theChat(l.shop_id, l.chat_token);
+  if (!c) db.chats.push(c = { shop_id: l.shop_id, chat_token: l.chat_token, live_until: null });
+  c.last_at = now();
+  if (l.who === "o") c.live_until = new Date(Date.now() + 300000).toISOString();
+  return live(c);
+}
 export const sent = [];
 let n = 0, hasKey = false;
 export const photos = new Map();
@@ -23,13 +32,17 @@ const store = {
   questionCounts: async (sid, t) => ({ open: db.questions.filter((q) => q.chat_token === t && !q.answer).length, today: db.questions.length }),
   addQuestion: async (q) => { const row = { id: id(), answer: null, created_at: now(), ...q }; db.questions.push(row); return row.id; },
   questions: async (sid, t) => db.questions.filter((q) => q.shop_id === sid && q.chat_token === t),
+  chat: {
+    add: async (shop_id, chat_token, who, text) => { const on = addLine({ shop_id, chat_token, who }); db.chat_lines.push({ id: ++n, shop_id, chat_token, who, text, created_at: now() }); return on; },
+    since: async (sid, t, after) => ({ live: live(theChat(sid, t)), lines: db.chat_lines.filter((l) => l.shop_id === sid && l.chat_token === t && l.who === "o" && l.id > after) }),
+  },
 };
 
 function query({ table, op, values, filters }) {
   const rows = db[table];
   const hit = rows.filter((r) => filters.every(([k, v]) => (r[k] ?? null) === v));
   const made = [];
-  if (op === "insert") for (const v of [values].flat()) { const row = ({ id: id(), created_at: now(), updated_at: now(), ...(table === "shops" ? { slug: "demo", blocked: false, tone: "friendly", is_closed: false, basic_done: false, open_time: null, close_time: null, phone: null, delivery: null, payment: null, photo: null, hidden: false, lat: null, lng: null } : {}), ...(table === "products" ? { price: null, in_stock: true, aliases: [], size: "", category: "Other", offer: null, push: false } : {}), ...v }); rows.push(row); made.push(row); }
+  if (op === "insert") for (const v of [values].flat()) { const row = ({ id: id(), created_at: now(), updated_at: now(), ...(table === "shops" ? { slug: "demo", blocked: false, tone: "friendly", is_closed: false, basic_done: false, open_time: null, close_time: null, phone: null, delivery: null, payment: null, photo: null, hidden: false, lat: null, lng: null } : {}), ...(table === "products" ? { price: null, in_stock: true, aliases: [], size: "", category: "Other", offer: null, push: false } : {}), ...v }); rows.push(row); made.push(row); if (table === "chat_lines") { row.id = ++n; addLine(row); } }
   if (op === "update") hit.forEach((r) => Object.assign(r, values, table === "products" ? { updated_at: now() } : {}));
   if (op === "delete") db[table] = rows.filter((r) => !hit.includes(r));
   return op === "insert" ? made : hit;

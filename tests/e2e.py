@@ -87,7 +87,7 @@ with sync_playwright() as p:
     c.screenshot(path="/tmp/foot.png")
     ask("do you have dragon fruit"); expect(c.get_by_text("asked the shop owner")).to_be_visible()
     c.screenshot(path="/tmp/customer.png")
-    expect(o.get_by_text("do you have dragon fruit")).to_be_visible(timeout=5000)
+    expect(o.locator(".question").get_by_text("do you have dragon fruit")).to_be_visible(timeout=5000)
     q = o.locator("[data-q]")
     q.get_by_placeholder("Your reply").fill("Yes, 1 pc is 120")
     q.get_by_placeholder("Item name (optional)").fill("Dragon fruit")

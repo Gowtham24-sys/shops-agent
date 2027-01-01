@@ -223,3 +223,22 @@ test("other languages: the AI is told, made-up prices are still refused", async 
   const rows = [{ ...items[0], shop_id: "a", category: "Sugar", aliases: [] }, { ...items[0], shop_id: "b", category: "Sugar", aliases: [], price: 50 }];
   assert.equal(shopRows(rows, "ಸಕ್ಕರೆ ಬೆಲೆ").length, 2);
 });
+
+test("owner in the chat: the AI stays quiet, and a broken chat store never stops the chat", async () => {
+  const saved = [];
+  let isLive = false, broken = false;
+  const store = { shopBySlug: async () => ({ ...shop, open_time: null }), products: async () => items,
+    chat: { add: async (s, t, who, text) => { if (broken) throw new Error("down"); saved.push(who + ":" + text); return isLive; }, since: async () => ({ live: isLive, lines: [{ id: 7, text: "hi" }] }) }, questions: async () => [] };
+  let calls = 0;
+  const writer = async () => { calls++; return { reply: "Hello!", ask_owner: false, topic: "", items: [] }; };
+  const say = () => handle({ action: "ask", slug: "x", token: "11111111-1111-4111-8111-111111111111", message: "hi" }, store, writer);
+  assert.equal((await say()).body.text, "Hello!");
+  assert.deepEqual(saved, ["c:hi", "a:Hello!"]);
+  isLive = true;
+  assert.equal((await say()).body.type, "live");
+  assert.equal(calls, 1);
+  const got = await handle({ action: "poll", slug: "x", token: "11111111-1111-4111-8111-111111111111" }, store, writer);
+  assert.deepEqual([got.body.live, got.body.lines[0].text], [true, "hi"]);
+  broken = true;
+  assert.equal((await say()).body.text, "Hello!");
+});

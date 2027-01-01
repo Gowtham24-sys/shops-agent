@@ -80,6 +80,28 @@
     }
   }
 
+  async function liveCheck() {
+    await check("Owner joins a customer's chat", async () => {
+      const token = crypto.randomUUID(), chat = { slug: shop.slug, token };
+      const say = async (text) => { const { error } = await sb.from("chat_lines").insert({ shop_id: shop.id, chat_token: token, who: "o", text }); need(!error, error?.message); };
+      try {
+        await api({ ...chat, action: "ask", message: "hello" });
+        const seen = await sb.from("chat_lines").select("who").eq("shop_id", shop.id).eq("chat_token", token);
+        need(seen.data?.length === 2, "The owner cannot see the chat.");
+        await say("The shop owner has joined the chat.");
+        await say("Hello from the owner");
+        const got = await api({ ...chat, action: "poll" });
+        need(got.live && got.lines.some((l) => l.text === "Hello from the owner"), "The customer did not get the owner's message.");
+        need((await api({ ...chat, action: "ask", message: "sugar price?" })).type === "live", "The AI still answered while the owner was in.");
+        await sb.from("chats").update({ live_until: null }).eq("shop_id", shop.id).eq("chat_token", token);
+        need((await api({ ...chat, action: "ask", message: "hi" })).type !== "live", "The AI did not come back.");
+        return "The owner saw the chat and replied, the AI stayed quiet, then came back.";
+      } finally {
+        await sb.from("chats").delete().eq("shop_id", shop.id).eq("chat_token", token);
+      }
+    });
+  }
+
   async function languageChecks() {
     for (const [lang, name, script, message] of [["kn", "Kannada", /[\u0C80-\u0CFF]/, "ಸಕ್ಕರೆ ಬೆಲೆ ಎಷ್ಟು?"], ["ta", "Tamil", /[\u0B80-\u0BFF]/, "sugar enna vilai?"], ["te", "Telugu", /[\u0C00-\u0C7F]/, "sugar entha?"]]) {
       await check(`${name}: shop chat replies in ${name}`, async () => {
@@ -166,7 +188,7 @@
     button.disabled = true; button.textContent = "Testing… wait about a minute";
     out.replaceChildren(); summary.textContent = ""; passed = failed = 0;
     await publicChecks();
-    if (shop) { await photoCheck(); await moneyCheck(); await customerChecks(); await ownerChecks(); await languageChecks(); }
+    if (shop) { await photoCheck(); await moneyCheck(); await customerChecks(); await ownerChecks(); await liveCheck(); await languageChecks(); }
     summary.textContent = `${passed} passed, ${failed} failed`;
     button.textContent = "Run again"; button.disabled = false;
   } }, "Run all tests");
@@ -175,6 +197,7 @@
     !shop && h("div", { class: "card warn" }, h("p", {}, "You are not signed in, so only customer pages are tested. For all tests, sign in as owner and open this page again."), h("a", { class: "button", href: "./" }, "Sign in")),
     h("p", {}, "Your items and prices are not changed. A test question may appear in your questions list."), button, summary, out,
     h("div", { class: "card" }, h("h2", {}, "Check these by hand"),
+      h("p", {}, "Live chat: open your shop chat on one tab and send a message. On the owner page, under Live chats, tap Open chat, Join, and reply."),
       h("p", {}, "Language: tap 🌐 at the top of any screen and pick ಕನ್ನಡ, தமிழ் or తెలుగు. Read the screens and tell us any wrong word."),
       h("p", {}, "0. In your shop chat, tap 📞. The AI should greet you aloud; ask for a price and listen."),
       h("p", {}, "1. On the shops page, tap “Show shops near me”. The map should show; try Maximise and the distance list."),

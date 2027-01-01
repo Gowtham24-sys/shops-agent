@@ -106,3 +106,22 @@ select must_fail('insert into offers(shop_id,kind,text) values (gen_random_uuid(
 set role anon;
 select must_fail('select * from push_config','anonymous cannot read push keys');
 reset role;
+
+-- live chat
+reset role;
+insert into shops(owner_id, name, lat, lng) values ('00000000-0000-0000-0000-00000000000a', 'Live shop', 13, 80) returning id as l_shop \gset
+insert into chats(shop_id, chat_token) values (:'l_shop', '11111111-1111-4111-8111-111111111111');
+insert into chat_lines(shop_id, chat_token, who, text) values (:'l_shop', '11111111-1111-4111-8111-111111111111', 'c', 'hello');
+set role authenticated; set test.uid = '00000000-0000-0000-0000-00000000000a';
+insert into chat_lines(shop_id, chat_token, who, text) values (:'l_shop', '11111111-1111-4111-8111-111111111111', 'o', 'hi');
+select must_be('select count(*) from chat_lines',2,'owner reads own chat and can reply');
+select must_be('select count(*) from chats where live_until > now()',1,'owner message keeps the AI quiet');
+select must_fail(format('insert into chat_lines(shop_id,chat_token,who,text) values (%L,''11111111-1111-4111-8111-111111111111'',''c'',''x'')', :'l_shop'),'owner cannot speak as the customer');
+set test.uid = '00000000-0000-0000-0000-00000000000b';
+select must_be('select count(*) from chat_lines',0,'B cannot read A chats');
+select must_fail(format('insert into chat_lines(shop_id,chat_token,who,text) values (%L,''11111111-1111-4111-8111-111111111111'',''o'',''x'')', :'l_shop'),'B cannot write into A chat');
+set role anon;
+select must_fail('select * from chat_lines','anonymous reads no chats');
+reset role;
+delete from shops where id = :'l_shop';
+select must_be('select count(*) from chat_lines',0,'deleting a shop removes its chats');

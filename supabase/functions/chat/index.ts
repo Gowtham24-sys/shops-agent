@@ -36,6 +36,22 @@ const store: Store = {
     return id;
   },
   questions: async (id, token) => must(await db.from("questions").select("id,answer,created_at").eq("shop_id", id).eq("chat_token", token).order("created_at").limit(20))!,
+  chat: {
+    add: async (shop_id, chat_token, who, text) => {
+      await db.from("chats").delete().eq("shop_id", shop_id).lt("last_at", new Date(Date.now() - 86400000).toISOString());
+      const chat = must(await db.from("chats").upsert({ shop_id, chat_token, last_at: new Date().toISOString() }, { onConflict: "shop_id,chat_token" }).select("live_until").single())!;
+      // A ceiling per shop, so nobody can fill the database through the public chat.
+      const { count } = await db.from("chat_lines").select("id", { count: "exact", head: true }).eq("shop_id", shop_id);
+      if ((count ?? 0) < 3000) must(await db.from("chat_lines").insert({ shop_id, chat_token, who, text }));
+      return !!chat.live_until && Date.parse(chat.live_until) > Date.now();
+    },
+    since: async (shop_id, chat_token, after) => {
+      const chat = must(await db.from("chats").select("live_until").eq("shop_id", shop_id).eq("chat_token", chat_token).maybeSingle());
+      if (!chat) return { live: false, lines: [] };
+      const lines = must(await db.from("chat_lines").select("id,text").eq("shop_id", shop_id).eq("chat_token", chat_token).eq("who", "o").gt("id", after).order("id").limit(50))!;
+      return { live: !!chat.live_until && Date.parse(chat.live_until) > Date.now(), lines };
+    },
+  },
 };
 
 const write = geminiWriter(async (shopId) => {
