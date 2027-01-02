@@ -141,10 +141,12 @@
       !hasKey && Date.now() - Date.parse(shop.created_at) > 2 * 86400000 && h("div", { class: "card warn" }, "Add your own AI key in the Shop tab to get your own AI limit."),
       card("Update by talking", chatBox, h("form", { class: "say", onsubmit: (e) => { e.preventDefault(); send(); } }, input, h("button", {}, "Send"), mic(command)),
         btn("Set manually", () => { tab = "items"; view = "mine"; return render(); }, "alt wide")),
+      usageCard(must(await sb.rpc("my_ai_usage"))),
       card("Live chats", chats),
       card("Customer questions", qbox),
       await alertsCard(),
       offerCard(),
+      customersCard(must(await sb.rpc("my_customers")) || []),
       products.length > 0 && card("Prices still correct?", h("p", { class: "mute" }, "Last update: " + new Date(confirmed).toLocaleDateString("en-GB", { day: "numeric", month: "short" })),
         btn("Yes, all same today", async () => { must(await sb.rpc("confirm_prices")); await load(); toast("Customers now see today's date"); })),
       card("Customers asked for", asked)].filter(Boolean));
@@ -167,7 +169,7 @@
   }
   function offerCard() {
     const text = field({ placeholder: "e.g. Diwali offer: sunflower oil ₹10 less today", maxlength: 200 });
-    return card("Send an offer to customers", h("p", { class: "mute" }, "Goes to customers who made your shop a favourite. Up to 3 a day."),
+    return card("Send an offer to customers", h("p", { class: "mute" }, "Goes to your customers who turned on notifications, and shows in their app. Up to 3 a day."),
       h("div", { class: "say" }, text, mic((v) => { text.value = v; })),
       btn("Send offer", async () => {
         if (!text.value.trim()) return toast("Type your offer first");
@@ -175,6 +177,34 @@
         catch (e) { toast(e.message); }
       }));
   }
+
+  // ---------- today's AI use, and the customer list ----------
+  function usageCard(u) {
+    if (!u?.limit && u?.limit !== 0) return null;
+    return card("AI use today", h("div", { class: "meter" }, gauge(u.used, u.limit, "used"),
+      h("div", {}, h("p", {}, `${u.used} of ${u.limit} AI requests`), h("p", {}, `About ${callsLeft(u.used, u.limit)} voice calls left`), h("p", { class: "mute" }, `Today: ${u.chats} chats, ${u.calls} calls`), h("p", { class: "mute" }, u.own_key ? "Using your own key" : "Using the app's key"))),
+      u.used >= u.limit && h("p", { class: "err" }, "The AI limit for today is used up. Add your own AI key in the Shop tab."));
+  }
+  const day = (iso) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  function customersCard(list) {
+    return card("Your customers", h("p", { class: "mute" }, "Customers who logged in from your shop link. Their phone and email stay private."),
+      list.length ? [h("p", {}, h("b", {}, `${list[0].number} customers`)), ...list.slice(0, 20).map((c) => h("div", { class: "entry" }, h("span", {}, `Customer ${c.number}`, h("small", { class: "mute" }, " " + day(c.joined_at))),
+        c.installed && h("small", {}, "📱 App"), c.alerts && h("small", {}, "🔔")))] : h("p", { class: "mute" }, "No customer has logged in yet."));
+  }
+
+  // ---------- how to use, shown once and any time from the top corner ----------
+  const STEPS = [["🎤", "Change a price by speaking or typing, like: sugar 65."], ["🔗", "Share your shop link or QR code from the Shop tab."], ["🔔", "Turn on notifications, so you know when a customer asks."],
+    ["💬", "When a pop-up comes, tap Open chat to answer the customer yourself."], ["📣", "Send offers to your customers from the Home tab."], ["💰", "Write income and expense in the Money tab."]];
+  function guide() {
+    remember("guide:" + shop.id, "1");
+    const close = () => panel.remove();
+    const panel = h("div", { class: "sheet", role: "dialog", "aria-label": "How to use" },
+      h("div", { class: "sheethead" }, h("b", {}, "How to use"), h("button", { type: "button", class: "alt small", onclick: close }, "✕ Close")),
+      STEPS.map(([icon, text], i) => h("section", { class: "card step", style: `animation-delay:${i * 0.12}s` }, h("span", { "data-raw": "" }, icon), h("p", {}, text))),
+      h("div", {}, h("button", { type: "button", class: "wide", onclick: close }, "Start")));
+    document.body.append(panel);
+  }
+  const feedback = async () => feedbackSheet(null, (await sb.auth.getSession()).data.session?.access_token);
 
   // ---------- live chats: see a customer's chat and step in ----------
   const recentLines = async (token) => {
@@ -456,7 +486,7 @@
             const add = chosen().filter((x) => !owned(x)).map((x) => ({ shop_id: shop.id, aliases: [], ...fromList(x, row(x).price) }));
             if (add.length) must(await sb.from("products").insert(add));
             await saveShop({ basic_done: true });
-            await load(); await render(); startWatch();
+            await load(); await render(); startWatch(); guide();
           }, "grow"))));
     }
     draw();
@@ -561,7 +591,7 @@
     const main = h("main", { class: "tabbed" });
     await TABS.find((t) => t[0] === tab)[2](main);
     if (turn !== drawing) return;
-    app.replaceChildren(header(shop.name, "Owner"), main,
+    app.replaceChildren(header(shop.name, "Owner", h("button", { type: "button", class: "icon", "aria-label": "How to use", onclick: guide }, "❓"), h("button", { type: "button", class: "icon", "aria-label": "Feedback", onclick: feedback }, "💬")), main,
       h("nav", {}, TABS.map(([id, text]) => h("button", { type: "button", class: id === tab ? "sel" : "", onclick: () => { tab = id; render(); scrollTo(0, 0); } }, text))));
     if (chatBox) chatBox.scrollTop = chatBox.scrollHeight;
   }
@@ -605,13 +635,14 @@
     if (!session) return signIn();
     let back;
     try { back = JSON.parse(remember("returnTo")); } catch { }
-    if (back && Date.now() - back.at < 3600000 && /^shops\.html(\?install=1)?$/.test(back.to)) { remember("returnTo", ""); return location.replace(back.to); }
+    if (back && Date.now() - back.at < 3600000 && /^(shops\.html(\?install=1)?|shop\.html\?s=[\w-]+&install=1|admin\.html)$/.test(back.to)) { remember("returnTo", ""); return location.replace(back.to); }
     shop = must(await sb.from("shops").select("*").maybeSingle());
     if (!shop) return newShop();
     await load();
     if (!shop.basic_done) return basicSetup();
     await render();
     startWatch();
+    if (!remember("guide:" + shop.id)) guide();
   }
   await route();
 })();

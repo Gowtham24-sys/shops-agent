@@ -61,6 +61,28 @@
       need(await pushCall({ action: "chatting", shop_id: "x", text: "x" }).then(() => false, () => true), "Someone from outside could send owner alerts.");
       return "Ready. Offers need the owner login.";
     });
+    await check("Each shop has its own app", async () => {
+      const slug = (shop || (await listed())[0]).slug;
+      need((await fetch(`/s/${slug}/`)).ok, "The shop's own address does not open.");
+      const m = await (await fetch(`/s/${slug}/app.webmanifest`)).json();
+      need(m.start_url === `/s/${slug}/` && m.scope === `/s/${slug}/`, "The install details are wrong.");
+      need((await fetch(`/s/${slug}/`)).headers.get("content-security-policy"), "Safety headers are missing there.");
+      return `Installs as: ${m.name}`;
+    });
+    await check("Safety: dashboard, customer list and joining are locked", async () => {
+      const locked = async (name, args) => rpc(name, args).then(() => false, () => true);
+      need(await locked("admin_stats"), "Anyone can read the admin dashboard.");
+      need(await locked("my_customers"), "Anyone can read customer lists.");
+      need(await locked("join_shop", { p_slug: "x" }), "Anyone can join without a login.");
+      need((await fetch("admin.html")).ok, "The dashboard page is missing.");
+      return "Locked without a login.";
+    });
+    if (shop) await check("AI use and customer list", async () => {
+      const u = await sb.rpc("my_ai_usage"), c = await sb.rpc("my_customers");
+      need(!u.error && u.data, u.error?.message || "No usage numbers.");
+      need(!c.error, c.error?.message);
+      return `${u.data.used} of ${u.data.limit} AI requests used today. ${c.data.length} customers.`;
+    });
     const history = [];
     for (const message of session ? ["hi how are you", "low price sugar", "suger rate which shop is best?", "lowest price of rice, list them", "i want sugar, sunflower oil and toor dal. which shop is cheapest in total?"] : []) {
       await check("Main assistant: " + message, async () => {
@@ -241,8 +263,9 @@
       h("p", {}, "Alerts: keep the owner page open on one phone (any tab). From another phone, send a message in your shop chat. A popup should ask Open chat or Ignore. With notifications on, the phone should also alert you when the page is closed."),
       h("p", {}, "0. In your shop chat, tap 📞 at the top. Pick a language and Girl or Boy. Allow the mic. The face should greet you with moving lips; ask a price and wait. There should be no beeps and no words on the screen."),
       h("p", {}, "1. On the shops page, tap “Show shops near me”. The map should show; try Maximise and the distance list."),
-      h("p", {}, "2. In a shop chat, tap Install. Open the app from your home screen: the shop list should open."),
+      h("p", {}, "2. On another phone, open your shop link and tap Install. Log in with phone and email, tap the email link, then Install now. The app on the home screen should open only your shop, and you should see “Customer 1” on your Home tab."),
       h("p", {}, "3. On the owner page, tap the mic and say a price."),
       h("p", {}, "4. On the owner page, turn on notifications and tap “Send a test notification”."),
-      h("p", {}, "5. On another phone, star your shop and turn on notifications; then send an offer as owner."))));
+      h("p", {}, "5. On the other phone, tap “Get offers” in the shop app; then send an offer as owner."),
+      h("p", {}, "6. Tap 💬 Feedback in the shop chat and send a few words. You should see it on the admin dashboard."))));
 })();

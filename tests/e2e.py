@@ -24,6 +24,7 @@ with sync_playwright() as p:
     o.reload(); expect(o.get_by_label("Price of Sona Masoori Rice (Raw - Regular) 1 kg")).to_have_value("55")
     for i in range(13): o.get_by_role("button", name="Next", exact=True).click()
     o.get_by_role("button", name="Confirm 129 items").click()
+    guide = o.get_by_role("dialog", name="How to use"); expect(guide).to_be_visible(); o.screenshot(path="/tmp/guide.png"); guide.get_by_role("button", name="Start").click()
     expect(o.locator("nav")).to_be_visible()
     expect(o.get_by_text("Send an offer to customers")).to_be_visible(); assert "false" not in o.locator("main").inner_text().split()
     # voice/typed updates on the confirmed items
@@ -136,13 +137,14 @@ with sync_playwright() as p:
     c.wait_for_timeout(1500); assert len(c.evaluate("spoken")) == 2
     call.get_by_role("button", name="Mute").click(); expect(call.get_by_role("button", name="Unmute")).to_be_visible()
     call.get_by_role("button", name="End call").click(); expect(call).to_have_count(0)
-    c.get_by_role("button", name="Favourite shop").click()
+    expect(c.get_by_role("button", name="🔔 Get offers")).to_be_visible()
     c.screenshot(path="/tmp/chatbar.png")
     o.get_by_placeholder("e.g. Diwali offer").fill("Festival offer on oil"); o.get_by_role("button", name="Send offer").click()
     expect(o.get_by_role("status")).to_contain_text("Saved")
     o.screenshot(path="/tmp/owner_offer.png", full_page=True)
     # customer home: list of shops, moving picture without a photo, price search within 5 km
-    c.get_by_role("link", name="All shops").click()
+    c.reload(); expect(c.locator(".offers")).to_contain_text("Festival offer on oil"); c.screenshot(path="/tmp/shop_offer.png")
+    c.goto(U + "/shops.html")
     expect(c.get_by_text("Your phone number")).to_be_visible()
     c.get_by_label("Your phone number").fill("9876543210"); c.get_by_role("button", name="Continue").click()
     expect(c.get_by_text("All shops (1)")).to_be_visible()
@@ -179,7 +181,7 @@ with sync_playwright() as p:
     m = v.get_by_placeholder("Ask price…"); m.click(); m.fill("sugar price"); m.press("Enter")
     expect(v.get_by_text("₹45").first).to_be_visible()
     v.get_by_role("button", name="End chat").click(); expect(v.locator("#log .msg")).to_have_count(0)
-    v.go_back(); expect(v.get_by_role("dialog")).to_contain_text("Get the NearShop app")
+    v.go_back(); expect(v.get_by_role("dialog")).to_contain_text("Get the Sri Ram Grocery app")
     v.screenshot(path="/tmp/popup.png")
     v.get_by_role("button", name="Install the app").click()
     expect(v.get_by_text("Log in to use the app")).to_be_visible()

@@ -6,6 +6,7 @@ with sync_playwright() as p:
     def new():
         g = b.new_context(viewport={"width": 390, "height": 844}).new_page(); g.on("pageerror", lambda e: errors.append(str(e))); return g
     o = new(); o.goto(U); expect(o.get_by_text("Live chats")).to_be_visible()
+    o.get_by_role("dialog", name="How to use").get_by_role("button", name="Start").click()
     # the popup comes on any tab; "Ignore" closes it for good and the AI carries on
     o.get_by_role("button", name="Shop", exact=True).click()
     expect(o.get_by_role("link", name="Share on WhatsApp")).to_have_attribute("href", __import__("re").compile(r"^https://wa\.me/\?text=.*shop\.html"))

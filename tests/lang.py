@@ -19,8 +19,11 @@ with sync_playwright() as p:
         expect(g.locator(".msg:not(.me)").last).to_be_visible(); g.wait_for_timeout(500)
         assert any(f'"lang":"{code}"' in s for s in sent), "language not sent"
         g.goto(U); expect(g.locator("nav").get_by_role("button", name=home)).to_be_visible()
+        g.wait_for_timeout(600)
+        sheet = g.locator(".sheet")
+        if sheet.count(): g.screenshot(path=f"/tmp/guide_{code}.png"); left.update(words(g)); sheet.locator("button.wide").click()
         for i in range(5):
-            g.locator("nav button").nth(i).click(); g.wait_for_timeout(700)
+            g.evaluate("document.querySelector('.popup')?.remove()"); g.locator("nav button").nth(i).click(); g.wait_for_timeout(700)
             g.screenshot(path=f"/tmp/owner_{code}_{i}.png"); left.update(words(g))
         g.goto(U + "/shops.html"); g.wait_for_timeout(1200); g.screenshot(path=f"/tmp/shops_{code}.png"); left.update(words(g))
         c.close()

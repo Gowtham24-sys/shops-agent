@@ -9,39 +9,76 @@ window.h = (tag, attrs = {}, ...kids) => {
 };
 window.photoUrl = (path) => `${CONFIG.SUPABASE_URL}/storage/v1/object/public/item-photos/${path}`;
 
-// "Install the app" strip on customer pages.
+// Installing a shop's app.
 let offer;
 window.addEventListener?.("beforeinstallprompt", (e) => { e.preventDefault(); offer = e; });
 window.installApp = async () => {
   if (!offer) return alert("Open your browser menu and choose “Add to Home screen”.");
   offer.prompt(); offer = null;
 };
-const standalone = () => matchMedia("(display-mode: standalone)").matches;
-window.installBanner = () => {
+window.standalone = () => matchMedia("(display-mode: standalone)").matches;
+window.installBanner = (shop, install) => {
   const today = new Date().toDateString();
   if (standalone() || remember("noBanner") === today) return null;
-  const strip = h("div", { class: "banner" }, h("span", {}, "Chat with all shops. Get our app."),
-    h("button", { type: "button", onclick: () => location.assign("shops.html?install=1") }, "Install"),
+  const strip = h("div", { class: "banner" }, h("span", {}, `Get the ${shop} app.`),
+    h("button", { type: "button", onclick: install }, "Install"),
     h("button", { type: "button", class: "alt", "aria-label": "Close", onclick: () => { remember("noBanner", today); strip.remove(); } }, "✕"));
   return strip;
 };
 
 // A big "get the app" popup when the customer presses back from a shop's chat. Once per visit.
-window.backPopup = () => {
+window.backPopup = (shop, install) => {
   if (standalone()) return;
   let armed = false;
   // Browsers only allow catching "back" after the visitor has tapped or typed on the page.
   const arm = () => { if (armed) return; armed = true; history.pushState({ stay: 1 }, ""); addEventListener("popstate", show, { once: true }); };
   const show = () => {
-    const box = h("div", { class: "full", role: "dialog", "aria-label": "Get the NearShop app" },
-      h("h1", {}, "Get the NearShop app"),
-      h("p", {}, "See all shops near you, compare prices and find the lowest. Chat with any shop's AI assistant before you go."),
-      h("button", { type: "button", class: "alt", onclick: () => location.assign("shops.html?install=1") }, "Install the app"),
+    const box = h("div", { class: "full", role: "dialog", "aria-label": "Get the app" },
+      h("h1", {}, `Get the ${shop} app`),
+      h("p", {}, "Ask prices, get offers and talk to the shop from your home screen."),
+      h("button", { type: "button", class: "alt", onclick: () => { box.remove(); install(); } }, "Install the app"),
       h("button", { type: "button", class: "plain", onclick: () => { box.remove(); history.back(); } }, "No thanks, go back"));
     document.body.append(box);
   };
   addEventListener("click", arm); addEventListener("keydown", arm);
 };
+
+// A call to a database function. Without a token it is an anonymous visitor.
+window.rpc = async (name, args = {}, token) => {
+  const r = await fetch(`${CONFIG.SUPABASE_URL}/rest/v1/rpc/${name}`, { method: "POST", headers: { "content-type": "application/json", apikey: CONFIG.SUPABASE_KEY, ...(token && { authorization: "Bearer " + token }) }, body: JSON.stringify(args) });
+  if (!r.ok) throw new Error("Error " + r.status);
+  return r.json();
+};
+
+// A problem or idea, sent to the people who run the app.
+window.feedbackSheet = (slug, token) => {
+  const kind = h("select", { "aria-label": "Type" }, h("option", { value: "problem" }, "Something is not working"), h("option", { value: "idea" }, "An idea"), h("option", { value: "other" }, "Other"));
+  const text = h("textarea", { rows: 5, maxlength: 1000, "aria-label": "Your message" });
+  const note = h("p", { class: "mute", role: "status" });
+  const send = h("button", { type: "button", class: "wide", onclick: async () => {
+    if (text.value.trim().length < 3) { note.textContent = "Write a few words first."; return; }
+    send.disabled = true;
+    const sent = await rpc("send_feedback", { p_kind: kind.value, p_text: text.value.trim(), p_slug: slug || null }, token).catch(() => false);
+    note.textContent = sent === true ? "Thank you. We have received it." : "Could not send. Please try again later.";
+    if (sent === true) text.value = "";
+    send.disabled = false;
+  } }, "Send feedback");
+  const panel = h("div", { class: "sheet", role: "dialog", "aria-label": "Feedback" },
+    h("div", { class: "sheethead" }, h("b", {}, "Feedback"), h("button", { type: "button", class: "alt small", onclick: () => panel.remove() }, "✕ Close")),
+    h("section", { class: "card" }, h("p", {}, "Tell us what is not working or what you want."), kind, text, send, note));
+  document.body.append(panel);
+};
+
+// A ring that fills up to show a percentage.
+window.gauge = (used, limit, label) => {
+  const percent = limit > 0 ? Math.min(100, Math.round(used * 100 / limit)) : 100;
+  const box = h("div", { class: "gauge" + (percent >= 90 ? " full-up" : percent >= 70 ? " high" : ""), role: "img", "aria-label": `${percent}% ${label}` });
+  box.innerHTML = `<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="42" class="track"/><circle cx="50" cy="50" r="42" class="fill" stroke-dasharray="264" style="--off:${264 - 2.64 * percent}"/></svg>`;
+  box.append(h("b", {}, percent + "%"), h("small", {}, label));
+  return box;
+};
+// A spoken turn uses 2 AI requests and a call is about 5 turns.
+window.callsLeft = (used, limit) => Math.max(0, Math.floor((limit - used) / 10));
 
 window.when = (iso) => {
   const d = new Date(iso), time = d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
@@ -142,7 +179,7 @@ window.pushOn = async ({ token, ...extra } = {}) => {
   if (!canPush()) { alert("This browser cannot show notifications. On iPhone, first add the app to your home screen, then open it there."); return false; }
   if (await Notification.requestPermission() !== "granted") { alert("Notifications are blocked. Allow them for this site in your browser settings."); return false; }
   try {
-    await navigator.serviceWorker.register("sw.js");
+    await navigator.serviceWorker.register("/sw.js");
     const reg = await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
     if (!sub) {

@@ -1,5 +1,7 @@
 (async () => {
-  const slug = new URLSearchParams(location.search).get("s") || "";
+  const query = new URLSearchParams(location.search);
+  const slug = query.get("s") || location.pathname.match(/^\/s\/([\w-]+)/)?.[1] || "";
+  const sb = window.supabase?.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY);
   const app = document.getElementById("app");
   const uuid = () => crypto.randomUUID();
   let state;
@@ -14,6 +16,55 @@
   };
   let info;
   try { info = await api({ action: "info" }); } catch { app.replaceChildren(h("main", {}, h("div", { class: "card" }, "Shop not found."))); return; }
+
+  // Each shop has its own address, so each installs as its own app.
+  const session = sb ? (await sb.auth.getSession()).data.session : null;
+  if (!location.pathname.startsWith("/s/") && /^[\w-]+$/.test(slug)) return location.replace(`/s/${slug}/${query.has("install") ? "?install=1" : ""}`);
+  document.head.append(h("link", { rel: "manifest", href: `/s/${slug}/app.webmanifest` }));
+  document.title = info.name;
+
+  // ---------- the app needs a login: phone number and an email link ----------
+  const cleanPhone = (v) => { const n = String(v || "").replace(/[\s-]/g, ""); return /^\+?\d{10,13}$/.test(n) ? n : null; };
+  function login() {
+    const phone = h("input", { type: "tel", placeholder: "Your phone number", "aria-label": "Your phone number", maxlength: 15, autocomplete: "tel" });
+    const email = h("input", { type: "email", placeholder: "Your email", "aria-label": "Your email", autocomplete: "email" });
+    const note = h("p", { class: "mute" });
+    const panel = h("div", { class: "sheet", role: "dialog", "aria-label": "Log in" },
+      h("div", { class: "sheethead" }, h("b", {}, info.name), !standalone() && h("button", { type: "button", class: "alt small", onclick: () => panel.remove() }, "✕ Close")),
+      h("section", { class: "card" }, h("h2", {}, "Log in to use the app"), h("p", {}, "The shop sees you only as a number, never your phone or email."), phone, email,
+        h("form", { onsubmit: async (e) => {
+          e.preventDefault();
+          const number = cleanPhone(phone.value);
+          if (!number || !/^\S+@\S+\.\S+$/.test(email.value.trim())) return alert("Enter your phone number and email.");
+          const back = `shop.html?s=${slug}&install=1`;
+          remember("phone", number);
+          remember("returnTo", JSON.stringify({ to: back, at: Date.now() }));
+          const { error } = await sb.auth.signInWithOtp({ email: email.value.trim(), options: { emailRedirectTo: `${location.origin}/${back}`, data: { phone: number } } });
+          note.textContent = error ? "Could not send the email. Please try again later." : "Check your email and tap the link. Look in Spam too.";
+        } }, h("button", { class: "wide" }, "Email me a login link")), note, h("p", { class: "mute" }, h("a", { href: "/privacy.html" }, "Privacy and terms"))));
+    document.body.append(panel);
+  }
+  const install = () => session ? installApp() : login();
+  /** Puts this customer on the shop's list, and keeps their notifications linked to it. */
+  async function join(installed = standalone()) {
+    if (!session) return;
+    const sub = await pushSubscription().catch(() => null);
+    await rpc("join_shop", { p_slug: slug, p_installed: installed, p_endpoint: sub?.endpoint ?? null }, session.access_token).catch(() => { });
+    if (!favs().includes(slug)) toggleFav(slug);
+  }
+  if (session) {
+    remember("returnTo", "");
+    const saved = cleanPhone(remember("phone"));
+    if (saved && !session.user.user_metadata?.phone) sb.auth.updateUser({ data: { phone: saved } }).catch(() => { });
+    join();
+  }
+  addEventListener("appinstalled", () => join(true));
+
+  async function offers() {
+    const list = (await pushCall({ action: "inbox", slugs: [slug] }).catch(() => null))?.offers || [];
+    if (!list.length) return null;
+    return h("section", { class: "card offers" }, h("h2", {}, "Offers"), list.slice(0, 3).map((o) => h("p", {}, o.text, h("small", { class: "mute" }, " " + new Date(o.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })))));
+  }
 
   let busy = false, log, call;
   const OWNER_NOTES = ["The shop owner has joined the chat.", "The shop owner has left. The AI assistant will help you now."];
@@ -54,8 +105,13 @@
   function startCall() {
     const talk = [];
     call?.end();
+    const callId = uuid();
     call = voiceCall(info.name, {
-      hear: async (audio, lang) => (await api({ action: "hear", audio, lang })).text,
+      hear: async (audio, lang) => {
+        const { text } = await api({ action: "hear", audio, lang });
+        if (text) rpc("count_turn", { p_slug: slug, p_call: callId }).catch(() => { });
+        return text;
+      },
       ask: async (message, lang) => {
         const r = await api({ action: "ask", call: true, lang, message, history: talk.slice(-6) });
         state.lastAt = Date.now();
@@ -127,24 +183,33 @@
   function endChat() {
     state = { token: uuid(), log: [], waiting: [] }; save(); render();
   }
+  const news = h("div");
+  const installCard = () => query.has("install") && session && !standalone() && h("section", { class: "card" }, h("h2", {}, `Get the ${info.name} app`),
+    h("p", {}, "You are logged in. Now add it to your home screen."), h("button", { type: "button", class: "wide", onclick: () => installApp() }, "Install now"));
   function render() {
     const input = h("input", { placeholder: "Ask price…", maxlength: 500, "aria-label": "Message" });
-    const star = h("button", { type: "button", class: "alt", "aria-label": "Favourite shop", "aria-pressed": favs().includes(slug), onclick: () => { const on = toggleFav(slug); star.textContent = on ? "★" : "☆"; star.setAttribute("aria-pressed", on); } }, favs().includes(slug) ? "★" : "☆");
+    const alerts = h("button", { type: "button", class: "alt chip", onclick: async () => { if (await pushOn()) { alerts.textContent = "🔔 Offers on"; await join(); } } }, "🔔 Get offers");
+    pushSubscription().then((sub) => { if (sub && Notification.permission === "granted") alerts.textContent = "🔔 Offers on"; }).catch(() => { });
     const route = info.lat != null && info.lng != null && `https://www.google.com/maps/dir/?api=1&destination=${info.lat},${info.lng}`;
     log = h("div", { id: "log" }, state.log.map(bubble));
     app.replaceChildren(
-      installBanner(),
-      h("header", { class: "shophead" }, h("a", { class: "back", href: "shops.html", "aria-label": "All shops" }, "‹"), h("b", {}, info.name, h("small", {}, info.hours ? "Open " + info.hours : "AI assistant")),
+      installBanner(info.name, install),
+      h("header", { class: "shophead" }, h("b", {}, info.name, h("small", {}, info.hours ? "Open " + info.hours : "AI assistant")),
         h("button", { type: "button", class: "alt icon", "aria-label": "Voice call with the assistant", onclick: startCall }, "📞"),
         h("button", { type: "button", class: "alt icon", "aria-label": "Price list", onclick: priceList }, "📋"),
-        h("i", { class: "break" }), star,
+        h("i", { class: "break" }), alerts,
         route && h("a", { class: "chip", href: route, target: "_blank", rel: "noopener", "aria-label": "Directions" }, "📍 Directions"),
         h("button", { class: "alt", id: "end", onclick: endChat }, "End chat")),
-      h("main", {}, info.closed && h("div", { class: "card warn" }, info.closed),
+      h("main", {}, info.closed && h("div", { class: "card warn" }, info.closed), news, installCard(),
         h("p", {}, info.items.map((n) => h("button", { class: "alt small", onclick: () => send({ message: n + " price?" }, n + " price?") }, n))),
-        log, h("p", { class: "mute" }, "The shop owner can see this chat and may join. ", h("a", { href: "privacy.html" }, "Privacy"))),
+        log, h("p", { class: "mute" }, "The shop owner can see this chat and may join. ", h("a", { href: "/privacy.html" }, "Privacy")),
+        h("p", {}, h("button", { type: "button", class: "alt small", onclick: () => feedbackSheet(slug, session?.access_token) }, "💬 Feedback"),
+          session && h("button", { type: "button", class: "alt small", onclick: async () => { await sb.auth.signOut(); location.reload(); } }, "Log out"))),
       h("div", { class: "bar" }, h("form", { onsubmit: (e) => { e.preventDefault(); const m = input.value.trim(); if (m) { input.value = ""; send({ message: m }, m); } } },
         input, h("button", { "aria-label": "Send" }, "➤"), micButton((t) => send({ message: t }, t)))));
   }
-  render(); oneConfirm(); backPopup(); pushSync(); poll(); setInterval(poll, window.POLL_MS || 4000);
+  render(); oneConfirm(); backPopup(info.name, install); pushSync(); poll(); setInterval(poll, window.POLL_MS || 4000);
+  offers().then((card) => card && news.replaceChildren(card));
+  // The installed app does not open without a login.
+  if (standalone() && sb && !session) login();
 })();
