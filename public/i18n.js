@@ -2,6 +2,26 @@
 // Each row: English | ಕನ್ನಡ | தமிழ் | తెలుగు.  {} stands for a name, number or price.
 (() => {
 const ROWS = `
+Choose your language|ನಿಮ್ಮ ಭಾಷೆ ಆರಿಸಿ|உங்கள் மொழியைத் தேர்வு செய்யுங்கள்|మీ భాష ఎంచుకోండి
+Choose who talks to you|ನಿಮ್ಮ ಜೊತೆ ಯಾರು ಮಾತನಾಡಬೇಕು?|உங்களுடன் யார் பேச வேண்டும்?|మీతో ఎవరు మాట్లాడాలి?
+Girl|ಹುಡುಗಿ|பெண்|అమ్మాయి
+Boy|ಹುಡುಗ|ஆண்|అబ్బాయి
+📞 Call|📞 ಕರೆ ಮಾಡಿ|📞 அழை|📞 కాల్ చేయండి
+Calling…|ಕರೆ ಹೋಗುತ್ತಿದೆ…|அழைக்கிறது…|కాల్ వెళ్తోంది…
+🎙️ Mute|🎙️ ಮ್ಯೂಟ್|🎙️ ஒலி நிறுத்து|🎙️ మ్యూట్
+🔇 Unmute|🔇 ಮ್ಯೂಟ್ ತೆಗೆಯಿರಿ|🔇 ஒலி இயக்கு|🔇 అన్‌మ్యూట్
+Allow the microphone to talk.|ಮಾತನಾಡಲು ಮೈಕ್ ಅನುಮತಿಸಿ.|பேச மைக்கை அனுமதியுங்கள்.|మాట్లాడటానికి మైక్ అనుమతించండి.
+This phone has no voice for this language.|ಈ ಫೋನ್‌ನಲ್ಲಿ ಈ ಭಾಷೆಯ ಧ್ವನಿ ಇಲ್ಲ.|இந்த ஃபோனில் இந்த மொழிக்கான குரல் இல்லை.|ఈ ఫోన్‌లో ఈ భాష వాయిస్ లేదు.
+The call is not saved in the chat.|ಕರೆ ಚಾಟ್‌ನಲ್ಲಿ ಉಳಿಯುವುದಿಲ್ಲ.|அழைப்பு அரட்டையில் சேமிக்கப்படாது.|కాల్ చాట్‌లో సేవ్ కాదు.
+Sorry, I could not hear you. Please type your question in the chat.|ಕ್ಷಮಿಸಿ, ಕೇಳಿಸಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಚಾಟ್‌ನಲ್ಲಿ ಬರೆಯಿರಿ.|மன்னிக்கவும், கேட்கவில்லை. அரட்டையில் எழுதுங்கள்.|క్షమించండి, వినిపించలేదు. చాట్‌లో టైప్ చేయండి.
+Stop and let me speak|ನಿಲ್ಲಿಸಿ, ನಾನು ಮಾತನಾಡುತ್ತೇನೆ|நிறுத்து, நான் பேசுகிறேன்|ఆపండి, నేను మాట్లాడతాను
+📍 Directions|📍 ದಾರಿ|📍 வழி|📍 దారి
+Checking what you told the customer…|ಗ್ರಾಹಕರಿಗೆ ನೀವು ಹೇಳಿದ್ದನ್ನು ನೋಡುತ್ತಿದೆ…|வாடிக்கையாளரிடம் நீங்கள் சொன்னதைப் பார்க்கிறது…|కస్టమర్‌కు మీరు చెప్పింది చూస్తోంది…
+Update your price list?|ನಿಮ್ಮ ಬೆಲೆ ಪಟ್ಟಿ ಬದಲಿಸಲೇ?|உங்கள் விலைப் பட்டியலை மாற்றவா?|మీ ధరల లిస్ట్ మార్చాలా?
+{}: mark finished|{}: ಮುಗಿದಿದೆ ಎಂದು ಹಾಕಿ|{}: தீர்ந்தது எனக் குறி|{}: అయిపోయింది అని పెట్టండి
+{}: mark in stock|{}: ಸ್ಟಾಕ್ ಇದೆ ಎಂದು ಹಾಕಿ|{}: இருப்பு உள்ளது எனக் குறி|{}: స్టాక్ ఉంది అని పెట్టండి
+Above MRP ₹{}|MRP ₹{} ಗಿಂತ ಹೆಚ್ಚು|MRP ₹{}-ஐ விட அதிகம்|MRP ₹{} కంటే ఎక్కువ
+Done|ಆಯಿತು|முடிந்தது|అయింది
 Home|ಮುಖಪುಟ|முகப்பு|హోమ్
 Items|ಸಾಮಾನು|பொருட்கள்|సరుకులు
 Money|ಹಣ|பணம்|డబ్బు
@@ -365,9 +385,10 @@ const LANGS = { en: ["English", "en-IN", "rupees"], kn: ["ಕನ್ನಡ", "kn-
 const saved = (() => { try { return localStorage.getItem("lang"); } catch { return null; } })();
 const lang = LANGS[saved] ? saved : "en";
 const column = Object.keys(LANGS).indexOf(lang);
-const exact = new Map(), patterns = [];
 const literal = (s) => s.replace(/\{\}/g, "").length;
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function translator(column) {
+const exact = new Map(), patterns = [];
 if (column) for (const row of ROWS.trim().split("\n")) {
   const cells = row.split("|"), [to, order] = cells[column].split("~");
   if (cells[0].includes("{}")) patterns.push({ re: new RegExp("^" + cells[0].split("{}").map(escape).join("(.+?)") + "$"), to, order: order?.split(",").map(Number), weight: literal(cells[0]) });
@@ -393,6 +414,13 @@ function line(text) {
 }
 const t = (text) => !column || typeof text !== "string" ? text : exact.get(text.trim()) !== undefined ? line(text) : text.split("\n").map(line).join("\n");
 
+return t;
+}
+const t = translator(column);
+const others = {};
+// A voice call can be in another language than the screen.
+window.tIn = (code, text) => (others[code] ||= translator(Math.max(0, Object.keys(LANGS).indexOf(code))))(text);
+window.LANGS = LANGS;
 window.LANG = lang;
 window.t = t;
 window.SPEECH = LANGS[lang][1];

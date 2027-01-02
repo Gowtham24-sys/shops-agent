@@ -105,17 +105,36 @@ with sync_playwright() as p:
     expect(o.get_by_text("may be wrong")).to_be_visible(timeout=5000)
     expect(c.get_by_role("link", name="Directions")).to_be_visible()
     expect(c.get_by_role("button", name="Speak")).to_be_visible()
-    # voice call: greets aloud, listens, answers aloud (speech is faked; real voice needs a phone)
-    c.evaluate("""()=>{window.spoken=[];window.said=['sugar price'];
-      Object.defineProperty(window,'speechSynthesis',{configurable:true,value:{cancel(){},speak(u){spoken.push(u.text);setTimeout(()=>u.onend(),50)}}});
+    # voice call: pick language and face, greet aloud, hear, answer aloud; nothing shown or saved
+    c.evaluate("""()=>{window.spoken=[];window.sent=[];
+      Object.defineProperty(window,'speechSynthesis',{configurable:true,value:{cancel(){},getVoices:()=>[],speak(u){if(u.text.trim())spoken.push([u.text,u.pitch]);setTimeout(()=>u.onend&&u.onend(),600)}}});
       window.SpeechSynthesisUtterance=function(t){this.text=t};
-      window.SpeechRecognition=function(){this.start=()=>setTimeout(()=>{const s=said.shift();if(s)this.onresult({results:[[{transcript:s}]]});this.onend()},100);this.abort=()=>{}};}""")
+      const real=window.fetch; window.fetch=(u,o)=>{const body=o&&o.body&&String(u).includes('/chat')?JSON.parse(o.body):null;
+        if(body&&body.action==='hear'){sent.push(body);return Promise.resolve(new Response(JSON.stringify({text:'sugar price'})))}
+        if(body&&body.call)sent.push(body); return real(u,o)};
+      // A tone for one second, then quiet: one spoken sentence.
+      navigator.mediaDevices.getUserMedia=async()=>{const a=new AudioContext(),d=a.createMediaStreamDestination(),g=a.createGain(),o=a.createOscillator();o.connect(g);g.connect(d);g.gain.value=0;o.start();
+        window.tone=()=>{g.gain.setValueAtTime(0.4,a.currentTime);g.gain.setValueAtTime(0,a.currentTime+1)};return d.stream};}""")
+    lines = c.locator("#log .msg").count()
     c.get_by_role("button", name="Voice call with the assistant").click()
     call = c.get_by_role("dialog", name="Voice call")
-    expect(call.get_by_text("I did not hear you")).to_be_visible(timeout=8000)
-    said = c.evaluate("spoken")
-    assert "AI assistant of Sri Ram Grocery" in said[0] and "45 rupees" in said[1] and "₹" not in said[1], said
-    c.screenshot(path="/tmp/call.png")
+    expect(call.get_by_text("Choose your language")).to_be_visible()
+    c.screenshot(path="/tmp/call_setup.png")
+    call.get_by_role("button", name="Boy").click(); expect(call.get_by_role("button", name="Boy")).to_have_attribute("aria-pressed", "true")
+    call.get_by_role("button", name="Girl").click()
+    call.get_by_role("button", name="📞 Call").click()
+    expect(call).to_have_attribute("data-state", "speaking"); c.screenshot(path="/tmp/call.png")
+    expect(call).to_have_attribute("data-state", "listening", timeout=5000)
+    c.evaluate("tone()")
+    expect(call).to_have_attribute("data-state", "speaking", timeout=8000)
+    expect(call).to_have_attribute("data-state", "listening", timeout=5000)
+    said = c.evaluate("spoken"); sent = c.evaluate("sent")
+    assert "AI assistant of Sri Ram Grocery" in said[0][0] and "45 rupees" in said[1][0] and "₹" not in said[1][0] and said[0][1] > 1, said
+    assert sent[0]["action"] == "hear" and sent[0]["audio"].startswith("UklG") and sent[1]["call"] is True, [k.get("action") for k in sent]
+    assert "sugar" not in call.inner_text().lower() and "rupees" not in call.inner_text().lower()
+    assert c.locator("#log .msg").count() == lines, "the call was added to the chat"
+    c.wait_for_timeout(1500); assert len(c.evaluate("spoken")) == 2
+    call.get_by_role("button", name="Mute").click(); expect(call.get_by_role("button", name="Unmute")).to_be_visible()
     call.get_by_role("button", name="End call").click(); expect(call).to_have_count(0)
     c.get_by_role("button", name="Favourite shop").click()
     c.screenshot(path="/tmp/chatbar.png")

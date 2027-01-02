@@ -51,7 +51,7 @@
       const info = await api({ slug, action: "info" }), prices = await api({ slug, action: "prices" });
       need(prices.items.length, "The price list is empty.");
       need(info.lat != null, "The shop has no location, so there is no Directions button.");
-      need((window.SpeechRecognition || window.webkitSpeechRecognition) && window.speechSynthesis, "This browser cannot do voice calls. Use Chrome.");
+      need(navigator.mediaDevices?.getUserMedia && (window.AudioContext || window.webkitAudioContext) && window.speechSynthesis, "This browser cannot do voice calls. Use Chrome.");
       return `${prices.items.length} items. This phone can do voice calls.`;
     });
     await check("Notifications: server is ready", async () => {
@@ -99,6 +99,44 @@
       } finally {
         await sb.from("chats").delete().eq("shop_id", shop.id).eq("chat_token", token);
       }
+    });
+  }
+
+  async function callChecks() {
+    // Checks that need a chat of their own, removed afterwards.
+    const inChat = async (title, run) => check(title, async () => {
+      const token = crypto.randomUUID(), chat = { slug: shop.slug, token };
+      try { return await run(chat, token); }
+      finally { await sb.from("chats").delete().eq("shop_id", shop.id).eq("chat_token", token); }
+    });
+    const saved = async (token) => (await sb.from("chat_lines").select("who").eq("shop_id", shop.id).eq("chat_token", token)).data || [];
+    await inChat("Voice call: the AI hears a recording", async (chat) => {
+      const bytes = new Uint8Array(await (await fetch("test-voice.wav")).arrayBuffer());
+      let text = ""; for (const b of bytes) text += String.fromCharCode(b);
+      const got = await api({ ...chat, action: "hear", audio: btoa(text), lang: "en" });
+      need(/sugar/i.test(got.text), "It heard: " + (got.text || "nothing"));
+      return "Heard: " + got.text;
+    });
+    await inChat("Voice call: nothing is saved in the chat", async (chat, token) => {
+      const r = await api({ ...chat, action: "ask", call: true, message: "sugar price?" });
+      need(r.text, "No reply.");
+      need(!(await saved(token)).length, "The call was saved in the chat.");
+      return r.text;
+    });
+    await inChat("AI reads what the owner said in the chat", async (chat, token) => {
+      await api({ ...chat, action: "ask", message: "hello" });
+      const { error } = await sb.from("chat_lines").insert({ shop_id: shop.id, chat_token: token, who: "o", text: "For you, sugar is 41 rupees per kg today" });
+      need(!error, error?.message);
+      await sb.from("chats").update({ live_until: null }).eq("shop_id", shop.id).eq("chat_token", token);
+      const r = await api({ ...chat, action: "ask", message: "what price did you tell me for sugar?" });
+      need(/41/.test(r.text), "The AI did not use the owner's price.\n" + r.text);
+      return r.text;
+    });
+    await check("After a chat: a new price is noticed", async () => {
+      const { data, error } = await sb.functions.invoke("owner-ai", { body: { chat: true, text: "Customer: what is the sugar price?\nOwner: new sugar price is 48 from today" } });
+      need(!error && data?.ai !== false, "The AI did not answer.");
+      need((data.commands || []).some((c) => c.op === "price" && c.price === 48), "The new price 48 was not noticed.");
+      return "Noticed 48. Nothing was changed.";
     });
   }
 
@@ -188,7 +226,7 @@
     button.disabled = true; button.textContent = "Testing… wait about a minute";
     out.replaceChildren(); summary.textContent = ""; passed = failed = 0;
     await publicChecks();
-    if (shop) { await photoCheck(); await moneyCheck(); await customerChecks(); await ownerChecks(); await liveCheck(); await languageChecks(); }
+    if (shop) { await photoCheck(); await moneyCheck(); await customerChecks(); await ownerChecks(); await liveCheck(); await callChecks(); await languageChecks(); }
     summary.textContent = `${passed} passed, ${failed} failed`;
     button.textContent = "Run again"; button.disabled = false;
   } }, "Run all tests");
@@ -197,9 +235,9 @@
     !shop && h("div", { class: "card warn" }, h("p", {}, "You are not signed in, so only customer pages are tested. For all tests, sign in as owner and open this page again."), h("a", { class: "button", href: "./" }, "Sign in")),
     h("p", {}, "Your items and prices are not changed. A test question may appear in your questions list."), button, summary, out,
     h("div", { class: "card" }, h("h2", {}, "Check these by hand"),
-      h("p", {}, "Live chat: open your shop chat on one tab and send a message. On the owner page, under Live chats, tap Open chat, Join, and reply."),
+      h("p", {}, "Live chat: open your shop chat on one tab and send a message. On the owner page, under Live chats, tap Open chat, Join, type “new sugar price is 48”, then tap “Leave, let AI answer”. It should ask you Yes or No before changing the price."),
       h("p", {}, "Language: tap 🌐 at the top of any screen and pick ಕನ್ನಡ, தமிழ் or తెలుగు. Read the screens and tell us any wrong word."),
-      h("p", {}, "0. In your shop chat, tap 📞. The AI should greet you aloud; ask for a price and listen."),
+      h("p", {}, "0. In your shop chat, tap 📞 at the top. Pick a language and Girl or Boy. Allow the mic. The face should greet you with moving lips; ask a price and wait. There should be no beeps and no words on the screen."),
       h("p", {}, "1. On the shops page, tap “Show shops near me”. The map should show; try Maximise and the distance list."),
       h("p", {}, "2. In a shop chat, tap Install. Open the app from your home screen: the shop list should open."),
       h("p", {}, "3. On the owner page, tap the mic and say a price."),

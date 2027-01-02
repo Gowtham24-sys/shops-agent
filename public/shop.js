@@ -50,6 +50,26 @@
     } catch { typing.remove(); add({ text: "Could not send. Please try again." }); }
     busy = false;
   }
+  // A voice call stays out of the chat. Only a question passed to the owner is kept, for the reply.
+  function startCall() {
+    const talk = [];
+    call?.end();
+    call = voiceCall(info.name, {
+      hear: async (audio, lang) => (await api({ action: "hear", audio, lang })).text,
+      ask: async (message, lang) => {
+        const r = await api({ action: "ask", call: true, lang, message, history: talk.slice(-6) });
+        state.lastAt = Date.now();
+        if (r.type === "waiting") {
+          state.waiting.push(r.question_id);
+          saveQuestion({ id: r.question_id, slug, shop: info.name, token: state.token, q: message, answer: null });
+          pushSync();
+        }
+        save();
+        talk.push({ me: true, text: message }, { me: false, text: r.text });
+        return r.text;
+      },
+    });
+  }
   let tick = 0, polling = false;
   async function poll() {
     // Quick while the owner is in, slower for ten minutes after a message, otherwise not at all.
@@ -81,7 +101,8 @@
   // Offer a notification for the owner's reply, right when the customer is waiting for one.
   function offerAlerts() {
     if (!("Notification" in window) || Notification.permission === "granted") return;
-    const b = h("button", { type: "button", class: "alt", onclick: async () => { if (await pushOn()) b.replaceWith(h("p", { class: "mute" }, "You will get a notification.")); } }, "🔔 Notify me when the owner replies");
+    log.querySelector(".notify")?.remove();
+    const b = h("button", { type: "button", class: "alt notify", onclick: async () => { if (await pushOn()) b.replaceWith(h("p", { class: "mute" }, "You will get a notification.")); } }, "🔔 Notify me when the owner replies");
     log.append(b); scrollTo(0, document.body.scrollHeight);
   }
   async function priceList() {
@@ -113,15 +134,17 @@
     log = h("div", { id: "log" }, state.log.map(bubble));
     app.replaceChildren(
       installBanner(),
-      h("header", {}, h("a", { class: "back", href: "shops.html", "aria-label": "All shops" }, "‹"), h("b", {}, info.name, h("small", {}, info.hours ? "Open " + info.hours : "AI assistant")), star, h("button", { class: "alt", id: "end", onclick: endChat }, "End chat")),
+      h("header", { class: "shophead" }, h("a", { class: "back", href: "shops.html", "aria-label": "All shops" }, "‹"), h("b", {}, info.name, h("small", {}, info.hours ? "Open " + info.hours : "AI assistant")),
+        h("button", { type: "button", class: "alt icon", "aria-label": "Voice call with the assistant", onclick: startCall }, "📞"),
+        h("button", { type: "button", class: "alt icon", "aria-label": "Price list", onclick: priceList }, "📋"),
+        h("i", { class: "break" }), star,
+        route && h("a", { class: "chip", href: route, target: "_blank", rel: "noopener", "aria-label": "Directions" }, "📍 Directions"),
+        h("button", { class: "alt", id: "end", onclick: endChat }, "End chat")),
       h("main", {}, info.closed && h("div", { class: "card warn" }, info.closed),
         h("p", {}, info.items.map((n) => h("button", { class: "alt small", onclick: () => send({ message: n + " price?" }, n + " price?") }, n))),
         log, h("p", { class: "mute" }, "The shop owner can see this chat and may join. ", h("a", { href: "privacy.html" }, "Privacy"))),
-      h("button", { type: "button", class: "corner", onclick: priceList }, "📋 Price list"),
       h("div", { class: "bar" }, h("form", { onsubmit: (e) => { e.preventDefault(); const m = input.value.trim(); if (m) { input.value = ""; send({ message: m }, m); } } },
-        h("button", { type: "button", class: "side", "aria-label": "Voice call with the assistant", onclick: () => { call?.end(); call = voiceCall(info.name, (t) => send({ message: t }, t)); } }, "📞"),
-        input, micButton((t) => send({ message: t }, t)), h("button", { "aria-label": "Send" }, "➤"),
-        route && h("a", { class: "side", href: route, target: "_blank", rel: "noopener", "aria-label": "Directions" }, "📍"))));
+        input, h("button", { "aria-label": "Send" }, "➤"), micButton((t) => send({ message: t }, t)))));
   }
   render(); oneConfirm(); backPopup(); pushSync(); poll(); setInterval(poll, window.POLL_MS || 4000);
 })();

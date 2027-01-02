@@ -195,6 +195,36 @@
       return h("div", { class: "entry" }, h("span", { "data-raw": "" }, last?.text || "…"), btn("Open chat", () => openChat(c.chat_token), "alt small"));
     }) : [h("p", { class: "mute" }, "No customer is chatting now.")]));
   }
+  // What the owner said in a chat may change the price list. Nothing changes without a tap.
+  const NOTES = ["The shop owner has joined the chat.", "The shop owner has left. The AI assistant will help you now."];
+  async function changesSaid(lines) {
+    const from = lines.map((l) => l.text).lastIndexOf(NOTES[0]);
+    const said = lines.slice(Math.max(0, from - 6)).filter((l) => l.who !== "a" && !NOTES.includes(l.text));
+    const mine = said.filter((l) => l.who === "o" && lines.indexOf(l) > from);
+    if (!mine.length) return [];
+    const text = said.map((l) => `${l.who === "o" ? "Owner" : "Customer"}: ${l.text}`).join("\n");
+    const { data } = await sb.functions.invoke("owner-ai", { body: { chat: true, text, lang: window.LANG } }).catch(() => ({}));
+    const found = data?.ai ? data.commands : mine.flatMap((l) => parseOwner(l.text.replace(/\b(new|now|today|yes|our|the)\b/gi, " ")));
+    const changes = [];
+    for (const c of found || []) {
+      if (!["price", "out", "in"].includes(c.op) || typeof c.query !== "string") continue;
+      if (c.op === "price" && !(c.price > 0 && c.price <= 1000000)) continue;
+      const picked = products.filter((p) => c.ids?.includes(p.id));
+      for (const p of (picked.length ? picked : findItems(c.query.toLowerCase(), String(c.size || ""), products)).slice(0, 6)) {
+        const change = c.op === "price" ? { price: c.price, in_stock: true } : { in_stock: c.op === "in" };
+        if (c.op === "price" ? Number(p.price) === c.price && p.in_stock : p.in_stock === change.in_stock) continue;
+        changes.push({ p, op: c.op, change });
+      }
+    }
+    return changes;
+  }
+  const changeRow = ({ p, op, change }) => {
+    const what = op === "price" ? `${label(p)}: ₹${p.price ?? "-"} → ₹${change.price}` : `${label(p)}: ${op === "out" ? "mark finished" : "mark in stock"}`;
+    const row = h("div", { class: "item" }, h("p", {}, h("b", {}, what)), op === "price" && aboveMrp(p.mrp, change.price) && h("p", { class: "err" }, `Above MRP ₹${p.mrp}`));
+    const done = (text) => row.querySelector(".pills").replaceWith(h("p", { class: "mute" }, text));
+    row.append(h("div", { class: "pills" }, btn("Yes, change", async () => { await update(p.id, change); done("Saved"); }), btn("No", () => done("Not changed."), "alt")));
+    return row;
+  };
   function openChat(token) {
     const list = h("div", { class: "chat tall" }), foot = h("div");
     let clock, shown = "", joined = null;
@@ -208,14 +238,25 @@
       btn("Leave, let AI answer", async () => {
         await speak("The shop owner has left. The AI assistant will help you now.");
         must(await sb.from("chats").update({ live_until: null }).eq("shop_id", shop.id).eq("chat_token", token));
-        close();
+        clearInterval(clock); clock = null;
+        await suggest().catch(() => close());
       }, "alt wide"));
     const join = h("div", {}, h("p", { class: "mute" }, "While you are in the chat, the AI stays quiet."), btn("Join this chat", () => speak("The shop owner has joined the chat."), "wide"));
+    async function suggest() {
+      list.replaceChildren(h("p", { class: "mute" }, "Checking what you told the customer…"));
+      foot.replaceChildren();
+      const changes = await changesSaid(await recentLines(token));
+      if (!changes.length) return close();
+      list.replaceChildren(h("h2", {}, "Update your price list?"), ...changes.map(changeRow));
+      list.classList.remove("tall");
+      foot.replaceChildren(btn("Done", close, "wide"));
+    }
     async function draw() {
       const lines = await recentLines(token);
       const chat = must(await sb.from("chats").select("live_until").eq("shop_id", shop.id).eq("chat_token", token).maybeSingle());
       const now = !!chat?.live_until && Date.parse(chat.live_until) > Date.now();
       // The typing box is only swapped when joining or leaving, so a half-typed message stays.
+      if (!clock) return;
       if (now !== joined) { joined = now; foot.replaceChildren(now ? reply : join); }
       const key = lines.map((l) => l.id).join();
       if (key === shown) return;
@@ -225,7 +266,7 @@
     }
     document.body.append(panel);
     const safely = () => { if (!panel.isConnected) return clearInterval(clock); draw().catch(() => { }); };
-    safely(); clock = setInterval(safely, window.POLL_MS || 3000);
+    clock = setInterval(safely, window.POLL_MS || 3000); safely();
   }
 
   let waiting = null;

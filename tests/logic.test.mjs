@@ -242,3 +242,25 @@ test("owner in the chat: the AI stays quiet, and a broken chat store never stops
   broken = true;
   assert.equal((await say()).body.text, "Hello!");
 });
+
+test("owner's words reach the AI and its price check; a call is not saved; hear checks the recording", async () => {
+  const shop = { id: "s", name: "S", blocked: false, tone: "friendly", open_time: null, close_time: null, is_closed: false };
+  const items = [{ id: "p", name: "Sugar", category: "Sugar", size: "1 kg", price: 45, in_stock: true, offer: null, push: false, aliases: [], updated_at: "2027-01-01T00:00:00Z" }];
+  const added = [];
+  const store = { shopBySlug: async () => shop, products: async () => items, questionCounts: async () => ({ open: 0, today: 0 }), addQuestion: async () => "q",
+    chat: { add: async (...a) => { added.push(a); return false; }, since: async () => ({ live: false, lines: [{ id: 1, text: "The shop owner has joined the chat." }, { id: 2, text: "sugar is 41 for you" }] }) } };
+  let system = "";
+  const writer = async (_, s) => { system = s; return { reply: "Sugar is ₹41 for you.", ask_owner: false, topic: "", items: [0] }; };
+  const base = { action: "ask", slug: "s", token: "00000000-0000-4000-8000-000000000000", message: "sugar price?" };
+  const out = await handle({ ...base, call: true }, store, writer);
+  assert.equal(out.body.text, "Sugar is ₹41 for you.");
+  assert.match(system, /sugar is 41 for you/);
+  assert.doesNotMatch(system, /has joined/);
+  assert.equal(added.length, 0);
+  const hear = async () => " sugar price ";
+  const sound = "A".repeat(200);
+  assert.deepEqual((await handle({ ...base, action: "hear", audio: sound }, store, writer, Date.now(), hear)).body, { text: "sugar price" });
+  assert.equal((await handle({ ...base, action: "hear", audio: "<x>".repeat(100) }, store, writer, Date.now(), hear)).status, 400);
+  assert.equal((await handle({ ...base, action: "hear", audio: "A".repeat(900001) }, store, writer, Date.now(), hear)).status, 400);
+  assert.equal((await handle({ ...base, action: "hear", audio: sound }, store, writer)).status, 503);
+});

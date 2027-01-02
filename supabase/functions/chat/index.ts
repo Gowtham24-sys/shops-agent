@@ -1,6 +1,6 @@
 // Public endpoint for customers (deploy with verify_jwt = false).
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { handle, geminiWriter, type Store } from "./logic.ts";
+import { handle, geminiWriter, geminiHearer, type Store } from "./logic.ts";
 import { decrypt } from "./crypto.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -54,7 +54,7 @@ const store: Store = {
   },
 };
 
-const write = geminiWriter(async (shopId) => {
+const keyFor = async (shopId: string) => {
   // The all-shops assistant always uses the app's key, with its own daily limit.
   if (shopId === "main") {
     const key = Deno.env.get("GEMINI_API_KEY");
@@ -66,7 +66,9 @@ const write = geminiWriter(async (shopId) => {
   if (own && secret) key = await decrypt(own.key_cipher, secret);
   if (!key) return null;
   return must(await db.rpc("bump_ai_usage", { p_shop: shopId, p_limit: own ? 1000 : 200 })) ? key : null;
-}, Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite");
+};
+const model = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
+const write = geminiWriter(keyFor, model), hear = geminiHearer(keyFor, model);
 
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, apikey, authorization, x-client-info" };
 
@@ -81,7 +83,7 @@ Deno.serve(async (req) => {
       if (!user) return Response.json({ error: "login needed" }, { status: 401, headers: cors });
       if (!must(await db.rpc("bump_user_usage", { p_user: user.id, p_limit: 100 }))) return Response.json({ error: "daily limit reached" }, { status: 429, headers: cors });
     }
-    const out = await handle(input, store, write);
+    const out = await handle(input, store, write, Date.now(), hear);
     return Response.json(out.body, { status: out.status, headers: cors });
   } catch (e) {
     console.error(e);

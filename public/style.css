@@ -86,8 +86,7 @@ a.shop{transition:transform .15s}a.shop:active{transform:scale(.98)}
 .bar form{gap:6px;align-items:center}.bar input{min-width:0;flex:1}
 .back{font-size:1.6rem;color:#fff;text-decoration:none}.bar .side{text-decoration:none;font-size:1.3rem;padding:6px 4px}
 .bar .mic{min-width:44px;padding:8px}
-.corner{position:fixed;right:12px;bottom:78px;z-index:5;box-shadow:0 4px 14px rgba(16,80,48,.3)}
-#log{padding-bottom:56px}
+#log{padding-bottom:12px}
 .sheet{position:fixed;inset:0;z-index:20;background:var(--bg);overflow:auto;padding:12px}
 .sheet>*{max-width:560px;margin-left:auto;margin-right:auto}
 .sheethead{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
@@ -96,11 +95,24 @@ a.shop{transition:transform .15s}a.shop:active{transform:scale(.98)}
 .shopwrap{position:relative}
 .shopwrap .star{position:absolute;right:10px;top:10px;z-index:2;background:#fff;color:#d98e04;font-size:1.3rem;padding:4px 10px;box-shadow:var(--shadow)}
 .bar button.side{background:none;color:inherit;box-shadow:none;border:0;min-width:0}
-.call .ring{font-size:3.4rem;width:120px;height:120px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;margin:0 auto}
-.call.talking .ring{animation:ring 1.2s ease-out infinite}
-@keyframes ring{0%{box-shadow:0 0 0 0 rgba(255,255,255,.6)}100%{box-shadow:0 0 0 28px rgba(255,255,255,0)}}
-.callstate{font-weight:700}.heard{max-height:30vh;overflow:auto;white-space:pre-line}
 .lang { position: relative; flex: none; font-size: 20px; line-height: 1; padding: 8px 0; }
 .lang select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; }
 .chat.tall { max-height: 55vh; overflow-y: auto; }
 .msg.ai { opacity: .75; }
+.shophead{flex-wrap:wrap;row-gap:2px}.shophead b{min-width:0}.shophead .icon{margin:0;padding:6px 10px;font-size:1.25rem}
+.shophead .break{flex-basis:100%;height:0}.shophead button.alt:not(.icon),.shophead .chip{margin:0;min-height:36px;padding:4px 10px;font-size:.85rem;border-radius:999px;background:rgba(255,255,255,.18);color:#fff;text-decoration:none;display:inline-flex;align-items:center}
+.shophead #end{order:1;margin-left:auto}
+.call{z-index:30;overflow:auto;justify-content:safe center}.call h1{margin:0;font-size:1.5rem}
+.call .face{display:block;width:180px;height:180px;min-width:0;padding:0;margin:12px auto;border-radius:50%;background:#fff;flex:none}
+.call .face svg{display:block;width:100%;height:100%;border-radius:50%}.call .face.small{width:64px;height:64px;margin:0}
+.call .picks{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:360px}
+.call button.pick{min-width:120px;margin:0;background:rgba(255,255,255,.15);color:#fff;display:flex;gap:8px;align-items:center;justify-content:center}
+.call button.pick[aria-pressed=true]{background:#fff;color:var(--g2)}
+.call button.go{background:#fff;color:var(--g2);font-size:1.15rem}
+.call .callbar{display:flex;gap:16px;margin-top:28px}.call .callbar button{min-width:130px;border-radius:999px;background:rgba(255,255,255,.2);color:#fff}
+.call .callbar button[aria-pressed=true]{background:#fff;color:var(--g2)}.call .callbar button.hang{background:#d93025;color:#fff}
+.call .mouth{opacity:0;transform-origin:60px 74px}.call.talking .mouth{opacity:1;animation:lips .34s ease-in-out infinite alternate}.call.talking .lips{opacity:0}
+.call.talking .face{box-shadow:0 0 0 8px rgba(255,255,255,.25)}
+.call .eyes{transform-origin:60px 57px;animation:blink 4s infinite}
+@keyframes lips{from{transform:scaleY(.15)}to{transform:scaleY(1)}}@keyframes blink{0%,94%,100%{transform:scaleY(1)}97%{transform:scaleY(.1)}}
+@media (prefers-reduced-motion:reduce){.call .eyes{animation:none}}
