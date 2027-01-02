@@ -176,6 +176,9 @@ test("only real push services, and only the owner can notify for a shop", async 
     offersSince: async (ids) => offers.filter((o) => ids.includes(o.shop_id)), addOffer: async (o) => offers.push(o),
   };
   const run = (input, userId, internal = false) => handlePush(input, { userId, internal }, store, async (s, m) => (sent.push([s.endpoint, m.body]), 201));
+  assert.equal((await run({ action: "chatting", shop_id: "A", text: "hi" }, "a")).status, 401);
+  assert.deepEqual((await run({ action: "chatting", shop_id: "A", text: "hi" }, null, true)).body, { sent: 1 });
+  sent.length = 0;
   for (const action of ["offer", "drop", "answered"]) assert.equal((await run({ action, text: "x", product_id: "p", question_id: "q" }, null)).status, 401, action);
   assert.equal((await run({ action: "answered", question_id: "q" }, "b")).status, 401);
   assert.equal((await run({ action: "drop", product_id: "p" }, "b")).status, 400);

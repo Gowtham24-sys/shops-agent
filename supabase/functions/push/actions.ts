@@ -81,6 +81,10 @@ export async function handlePush(input: any, who: Caller, store: PushStore, send
       if (!q) return fail(404, "no such question");
       return ok({ sent: await deliver(await store.ownerSubs(q.shop_id), { title: "Customer question", body: q.question.slice(0, 180), url: "./" }) });
     }
+    case "chatting": { // from our own chat function only
+      if (!who.internal) return fail(401, "not allowed");
+      return ok({ sent: await deliver(await store.ownerSubs(String(input.shop_id)), { title: "A customer is chatting", body: String(input.text ?? "").slice(0, 180), url: "./" }) });
+    }
     case "answered": {
       const shop = await mine();
       const q = shop && await store.question(String(input.question_id));

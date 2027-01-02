@@ -17,6 +17,9 @@ const listItems: Store["listItems"] = async (ids) => {
   return all as Awaited<ReturnType<Store["listItems"]>>;
 };
 
+// Tell the owner's phone. A failed notification must not fail the customer's message.
+const notify = (body: unknown) => fetch(Deno.env.get("SUPABASE_URL")! + "/functions/v1/push", { method: "POST", signal: AbortSignal.timeout(4000), headers: { "content-type": "application/json", authorization: "Bearer " + Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") }, body: JSON.stringify(body) }).then(() => {}, (e) => console.error("notify", String(e)));
+
 const store: Store = {
   listShops: async () => must(await db.from("shops").select("id,slug,name,lat,lng,photo,blocked,tone,open_time,close_time,is_closed,phone,delivery,payment").eq("basic_done", true).eq("blocked", false).eq("hidden", false).order("name").limit(500))!,
   listItems,
@@ -31,18 +34,26 @@ const store: Store = {
   },
   addQuestion: async (q) => {
     const id = must(await db.from("questions").insert(q).select("id").single())!.id;
-    // Tell the owner's phone. A failed notification must not fail the customer's question.
-    await fetch(Deno.env.get("SUPABASE_URL")! + "/functions/v1/push", { method: "POST", signal: AbortSignal.timeout(4000), headers: { "content-type": "application/json", authorization: "Bearer " + Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") }, body: JSON.stringify({ action: "asked", question_id: id }) }).catch((e) => console.error("notify", String(e)));
+    await notify({ action: "asked", question_id: id });
     return id;
   },
   questions: async (id, token) => must(await db.from("questions").select("id,answer,created_at").eq("shop_id", id).eq("chat_token", token).order("created_at").limit(20))!,
   chat: {
     add: async (shop_id, chat_token, who, text) => {
       await db.from("chats").delete().eq("shop_id", shop_id).lt("last_at", new Date(Date.now() - 86400000).toISOString());
+      // A new or returning customer alerts the owner, at most once a minute for a shop.
+      const recent = who === "c" ? must(await db.from("chats").select("chat_token,last_at").eq("shop_id", shop_id).gte("last_at", new Date(Date.now() - 600000).toISOString()))! : [];
+      const alert = who === "c" && !recent.some((r) => r.chat_token === chat_token || Date.parse(r.last_at) > Date.now() - 60000);
       const chat = must(await db.from("chats").upsert({ shop_id, chat_token, last_at: new Date().toISOString() }, { onConflict: "shop_id,chat_token" }).select("live_until").single())!;
       // A ceiling per shop, so nobody can fill the database through the public chat.
       const { count } = await db.from("chat_lines").select("id", { count: "exact", head: true }).eq("shop_id", shop_id);
       if ((count ?? 0) < 3000) must(await db.from("chat_lines").insert({ shop_id, chat_token, who, text }));
+      if (alert) {
+        const sending = notify({ action: "chatting", shop_id, text });
+        // Sent after the reply where the server allows it, so the customer does not wait.
+        const runtime = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
+        if (runtime) runtime.waitUntil(sending); else await sending;
+      }
       return !!chat.live_until && Date.parse(chat.live_until) > Date.now();
     },
     since: async (shop_id, chat_token, after) => {

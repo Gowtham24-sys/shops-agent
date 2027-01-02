@@ -182,14 +182,10 @@
     if (token) q = q.eq("chat_token", token);
     return must(await q.order("id", { ascending: false }).limit(200)).sort((a, b) => a.created_at.localeCompare(b.created_at));
   };
-  let seen = null;
   async function chatList(box) {
     const since = new Date(Date.now() - 30 * 60000).toISOString();
     const chats = must(await sb.from("chats").select("chat_token,last_at").eq("shop_id", shop.id).gte("last_at", since).order("last_at", { ascending: false }).limit(20));
     const lines = chats.length ? await recentLines() : [];
-    const tokens = chats.map((c) => c.chat_token);
-    if (seen && tokens.some((t) => !seen.has(t))) { toast("A customer is chatting"); beep(); navigator.vibrate?.(200); }
-    seen = new Set([...(seen || []), ...tokens]);
     box.replaceChildren(...(chats.length ? chats.map((c) => {
       const last = [...lines].reverse().find((l) => l.chat_token === c.chat_token && l.who === "c");
       return h("div", { class: "entry" }, h("span", { "data-raw": "" }, last?.text || "…"), btn("Open chat", () => openChat(c.chat_token), "alt small"));
@@ -225,6 +221,38 @@
     row.append(h("div", { class: "pills" }, btn("Yes, change", async () => { await update(p.id, change); done("Saved"); }), btn("No", () => done("Not changed."), "alt")));
     return row;
   };
+  // ---------- popups: a customer is chatting or needs an answer, whichever tab is open ----------
+  let watcher, popup;
+  const alerted = new Map();
+  const stopWatch = () => { clearInterval(watcher); watcher = null; popup?.remove(); alerted.clear(); };
+  const pop = (title, text, yes, go, no) => {
+    const close = () => popup.remove();
+    popup = h("div", { class: "popup", role: "alertdialog", "aria-label": title }, h("b", {}, title), h("p", { "data-raw": "" }, text),
+      h("div", { class: "pills" }, btn(yes, () => { close(); return go(); }), btn(no, close, "alt")));
+    document.body.append(popup); beep(); navigator.vibrate?.(200);
+  };
+  async function watch() {
+    // One thing at a time: nothing new while a popup or a chat is on the screen.
+    if (!shop || document.hidden || popup?.isConnected || document.querySelector(".sheet")) return;
+    const since = new Date(Date.now() - 3 * 60000).toISOString();
+    const chats = must(await sb.from("chats").select("chat_token,last_at").eq("shop_id", shop.id).gte("last_at", since).order("last_at", { ascending: false }).limit(20));
+    const asked = must(await sb.from("questions").select("id,question,answer,created_at").eq("shop_id", shop.id).order("created_at", { ascending: false }).limit(20))
+      .find((q) => !q.answer && q.created_at >= since && !alerted.has(q.id));
+    // A chat that was quiet for 10 minutes counts as new again.
+    const fresh = chats.filter((c) => Date.now() - (alerted.get(c.chat_token) || 0) > 10 * 60000);
+    for (const c of chats) if (alerted.has(c.chat_token)) alerted.set(c.chat_token, Date.now());
+    if (popup?.isConnected) return;
+    if (asked) {
+      alerted.set(asked.id, Date.now());
+      return pop("New customer question", asked.question, "Answer", async () => { tab = "home"; await render(); document.querySelector(`[data-q="${asked.id}"]`)?.scrollIntoView({ block: "center" }); }, "Later");
+    }
+    if (!fresh.length) return;
+    const token = fresh[0].chat_token;
+    alerted.set(token, Date.now());
+    const last = (await recentLines(token)).reverse().find((l) => l.who === "c");
+    pop("A customer is chatting", last?.text || "…", "Open chat", () => openChat(token), "Ignore");
+  }
+  const startWatch = () => { if (!watcher) watcher = setInterval(() => watch().catch(() => { }), window.POLL_MS || 5000); };
   function openChat(token) {
     const list = h("div", { class: "chat tall" }), foot = h("div");
     let clock, shown = "", joined = null;
@@ -277,8 +305,6 @@
     const top = Object.entries(count).sort((a, b) => b[1] - a[1]).slice(0, 5);
     asked.replaceChildren(...(top.length ? top.map(([t, n]) => h("p", {}, `${t}: ${n} time${n > 1 ? "s" : ""} this week`)) : [h("p", { class: "mute" }, "Nothing yet.")]));
     const open = rows.filter((r) => !r.answer);
-    if (waiting !== null && open.length > waiting) { toast("New customer question"); beep(); navigator.vibrate?.(200); }
-    waiting = open.length;
     const ids = new Set(open.map((r) => r.id));
     for (const el of [...box.querySelectorAll("[data-q]")]) if (!ids.has(el.dataset.q)) el.remove();
     // Only add new ones, so a half-typed reply is not wiped.
@@ -430,7 +456,7 @@
             const add = chosen().filter((x) => !owned(x)).map((x) => ({ shop_id: shop.id, aliases: [], ...fromList(x, row(x).price) }));
             if (add.length) must(await sb.from("products").insert(add));
             await saveShop({ basic_done: true });
-            await load(); await render();
+            await load(); await render(); startWatch();
           }, "grow"))));
     }
     draw();
@@ -475,7 +501,8 @@
           await saveShop({ photo: await upload(picture.files[0]) });
           await dropPhoto(old); await render();
         }), shop.photo && btn("Remove photo", async () => { const old = shop.photo; await saveShop({ photo: null }); await dropPhoto(old); await render(); }, "alt")),
-      card("Your shop link", h("input", { readonly: true, value: link, "aria-label": "Shop link" }), btn("Copy link", async () => { await navigator.clipboard.writeText(link); toast("Copied"); }), qr,
+      card("Your shop link", h("input", { readonly: true, value: link, "aria-label": "Shop link" }), btn("Copy link", async () => { await navigator.clipboard.writeText(link); toast("Copied"); }),
+        h("a", { class: "button", href: "https://wa.me/?text=" + encodeURIComponent(`${shop.name}\n${window.t ? t("Ask our prices and stock here:") : "Ask our prices and stock here:"} ${link}`), target: "_blank", rel: "noopener" }, "Share on WhatsApp"), qr,
         h("p", { class: "mute" }, "Google Maps: open your Business Profile → Edit profile → Website, and paste this link. Print the QR code and keep it at the counter.")),
       card("Shop name and location", name, btn("Save name", () => name.value.trim().length > 1 && saveShop({ name: name.value.trim() })),
         btn("Update location", () => new Promise((done) => navigator.geolocation.getCurrentPosition(async (p) => { await saveShop({ lat: p.coords.latitude, lng: p.coords.longitude }); done(); }, () => { toast("Could not get location"); done(); }, { enableHighAccuracy: true, timeout: 15000 })), "alt")),
@@ -530,7 +557,7 @@
   let drawing = 0;
   async function render() {
     const turn = ++drawing;
-    clearInterval(timer); waiting = null; chatBox = null;
+    clearInterval(timer); chatBox = null;
     const main = h("main", { class: "tabbed" });
     await TABS.find((t) => t[0] === tab)[2](main);
     if (turn !== drawing) return;
@@ -573,7 +600,7 @@
       }, "wide"))));
   }
   async function route() {
-    clearInterval(timer);
+    clearInterval(timer); stopWatch();
     const { data: { session } } = await sb.auth.getSession();
     if (!session) return signIn();
     let back;
@@ -584,6 +611,7 @@
     await load();
     if (!shop.basic_done) return basicSetup();
     await render();
+    startWatch();
   }
   await route();
 })();

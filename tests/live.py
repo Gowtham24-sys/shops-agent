@@ -6,6 +6,19 @@ with sync_playwright() as p:
     def new():
         g = b.new_context(viewport={"width": 390, "height": 844}).new_page(); g.on("pageerror", lambda e: errors.append(str(e))); return g
     o = new(); o.goto(U); expect(o.get_by_text("Live chats")).to_be_visible()
+    # the popup comes on any tab; "Ignore" closes it for good and the AI carries on
+    o.get_by_role("button", name="Shop", exact=True).click()
+    expect(o.get_by_role("link", name="Share on WhatsApp")).to_have_attribute("href", __import__("re").compile(r"^https://wa\.me/\?text=.*shop\.html"))
+    for _ in range(20):
+        o.wait_for_timeout(1500)
+        if not o.get_by_role("alertdialog").count(): break
+        o.get_by_role("alertdialog").get_by_role("button").last.click()
+    v = new(); v.goto(U + "/shop.html?s=demo"); v.get_by_placeholder("Ask price…").fill("hello"); v.get_by_placeholder("Ask price…").press("Enter")
+    pop = o.get_by_role("alertdialog", name="A customer is chatting"); expect(pop).to_be_visible(timeout=5000)
+    o.screenshot(path="/tmp/popup.png")
+    pop.get_by_role("button", name="Ignore").click(); o.wait_for_timeout(1500); expect(o.get_by_role("alertdialog")).to_have_count(0)
+    expect(v.get_by_text("Hello! I am the AI assistant")).to_be_visible(); v.close()
+    o.get_by_role("button", name="Home", exact=True).click()
     c = new(); c.goto(U + "/shop.html?s=demo")
     expect(c.get_by_text("The shop owner can see this chat")).to_be_visible()
     box = c.get_by_placeholder("Ask price…"); box.fill("is delivery there for tomorrow"); box.press("Enter")

@@ -58,6 +58,7 @@
       need((await pushCall({ action: "key" })).key?.length > 80, "No key.");
       need(await pushCall({ action: "offer", text: "x" }).then(() => false, () => true), "Someone without a login could send offers.");
       need((await fetch("sw.js")).ok, "sw.js is missing.");
+      need(await pushCall({ action: "chatting", shop_id: "x", text: "x" }).then(() => false, () => true), "Someone from outside could send owner alerts.");
       return "Ready. Offers need the owner login.";
     });
     const history = [];
@@ -237,6 +238,7 @@
     h("div", { class: "card" }, h("h2", {}, "Check these by hand"),
       h("p", {}, "Live chat: open your shop chat on one tab and send a message. On the owner page, under Live chats, tap Open chat, Join, type “new sugar price is 48”, then tap “Leave, let AI answer”. It should ask you Yes or No before changing the price."),
       h("p", {}, "Language: tap 🌐 at the top of any screen and pick ಕನ್ನಡ, தமிழ் or తెలుగు. Read the screens and tell us any wrong word."),
+      h("p", {}, "Alerts: keep the owner page open on one phone (any tab). From another phone, send a message in your shop chat. A popup should ask Open chat or Ignore. With notifications on, the phone should also alert you when the page is closed."),
       h("p", {}, "0. In your shop chat, tap 📞 at the top. Pick a language and Girl or Boy. Allow the mic. The face should greet you with moving lips; ask a price and wait. There should be no beeps and no words on the screen."),
       h("p", {}, "1. On the shops page, tap “Show shops near me”. The map should show; try Maximise and the distance list."),
       h("p", {}, "2. In a shop chat, tap Install. Open the app from your home screen: the shop list should open."),
